@@ -497,24 +497,51 @@
       '<input class="search" placeholder="Search folders…" spellcheck="false">' +
       '<div class="list"></div>' +
       '<div class="footer"><span class="hints"><kbd>Enter</kbd> Claude &nbsp; <kbd>Shift</kbd>+<kbd>Enter</kbd> continue last &nbsp; <kbd>Ctrl</kbd>+<kbd>Enter</kbd> shell</span>' +
-      '<button class="browse">Browse…</button></div></div>';
+      '<button class="add-root" title="Add a folder whose subfolders are listed here">Add parent folder…</button>' +
+      '<button class="browse" title="Open any folder once">Browse…</button></div></div>';
     const input = $overlay.querySelector('.search');
     const list = $overlay.querySelector('.list');
-    const projects = await api.listProjects();
     const extra = [];
     let items = [];
     let sel = 0;
+    let projects = [];
+    let roots = [];
+    const load = async () => {
+      const res = await api.listProjects();
+      settings.projectRoots = res.roots;
+      roots = res.roots.map(p => ({ name: baseName(p), path: p, root: true }));
+      projects = res.projects;
+    };
+    await load();
 
-    const roots = (settings.projectRoots || []).map(p => ({ name: baseName(p), path: p }));
+    const warn = msg => {
+      let el = $overlay.querySelector('.warn.roots');
+      if (!el) { el = document.createElement('div'); el.className = 'warn roots'; input.before(el); }
+      el.textContent = msg;
+    };
+    const saveRoots = async (next, focusPath) => {
+      const res = await api.setProjectRoots(next);
+      if (!dialog) return;
+      if (res.error) { warn(res.error); return; }
+      await load();
+      if (!dialog) return;
+      input.value = '';
+      build();
+      if (focusPath) sel = Math.max(0, items.findIndex(it => it.path.toLowerCase() === focusPath.toLowerCase()));
+      mark();
+      input.focus();
+    };
+
     const build = () => {
       const q = input.value.trim().toLowerCase();
       const seen = new Set();
       const unique = list => list.filter(p => !seen.has(p.path.toLowerCase()) && (seen.add(p.path.toLowerCase()), true));
       const match = it => !q || fuzzy(q, it.name.toLowerCase()) || it.path.toLowerCase().includes(q);
       const score = it => (it.name.toLowerCase().startsWith(q) ? 0 : it.name.toLowerCase().includes(q) ? 1 : 2);
+      const rootGroup = unique(roots);
       const groups = [
         ['Recent', unique(mru.map(p => ({ name: baseName(p), path: p }))).filter(match)],
-        [roots.length > 1 ? 'Parent folders' : 'Parent folder', unique(roots).filter(match)],
+        [roots.length > 1 ? 'Parent folders' : 'Parent folder', rootGroup.filter(match)],
         ['Projects', unique(extra.concat(projects)).filter(match)],
       ];
       if (q) groups[2][1].sort((a, b) => score(a) - score(b));
@@ -533,10 +560,16 @@
         const row = document.createElement('div');
         row.className = 'item' + (i === sel ? ' sel' : '');
         row.innerHTML = '<span class="name">' + esc(it.name) + '</span><span class="path">' + esc(it.path) + '</span>' +
-          '<span class="actions"><button class="primary" data-a="claude">Claude</button><button data-a="continue">Continue</button><button data-a="shell">Shell</button></span>';
+          '<span class="actions"><button class="primary" data-a="claude">Claude</button><button data-a="continue">Continue</button><button data-a="shell">Shell</button>' +
+          (it.root ? '<button class="remove" data-a="remove" title="Remove from parent folders">✕</button>' : '') + '</span>';
         row.addEventListener('mousemove', () => { if (sel !== i) { sel = i; mark(); } });
         row.addEventListener('click', e => {
           const a = e.target.dataset && e.target.dataset.a;
+          if (a === 'remove') {
+            e.stopPropagation();
+            saveRoots((settings.projectRoots || []).filter(r => r.toLowerCase() !== it.path.toLowerCase()));
+            return;
+          }
           choose(it, a || 'claude');
         });
         list.appendChild(row);
@@ -563,6 +596,11 @@
         const it = items[sel];
         if (it) choose(it, e.ctrlKey ? 'shell' : e.shiftKey ? 'continue' : 'claude');
       } else if (e.key === 'Escape') { e.preventDefault(); closeDialog(); }
+    });
+    $overlay.querySelector('.add-root').addEventListener('click', async () => {
+      const dir = await api.pickFolder((settings.projectRoots || [])[0]);
+      if (!dir || !dialog) return;
+      await saveRoots((settings.projectRoots || []).concat(dir), dir);
     });
     $overlay.querySelector('.browse').addEventListener('click', async () => {
       const dir = await api.pickFolder(mru[0] || (settings.projectRoots || [])[0]);

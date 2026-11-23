@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('ct', {
   saveState: state => ipcRenderer.send('state:save', state),
   setBusy: n => ipcRenderer.send('state:busy', n),
   listProjects: () => ipcRenderer.invoke('projects:list'),
+  setProjectRoots: roots => ipcRenderer.invoke('settings:setProjectRoots', roots),
   pickFolder: start => ipcRenderer.invoke('dialog:pickFolder', start),
   stat: p => ipcRenderer.invoke('fs:stat', p),
   openFile: target => ipcRenderer.send('open:file', target),

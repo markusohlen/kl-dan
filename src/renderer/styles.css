@@ -315,6 +315,8 @@ kbd {
   font: 12px var(--ui-font);
 }
 .item button:hover, .modal .footer button:hover { border-color: var(--accent); }
+.item button.remove { color: var(--muted); padding: 3px 7px; }
+.item button.remove:hover { color: var(--fg); border-color: #8a3a3a; background: #3a2020; }
 .item button.primary { background: var(--accent); border-color: var(--accent); color: #1a1a1a; font-weight: 600; }
 .modal .footer {
   display: flex;

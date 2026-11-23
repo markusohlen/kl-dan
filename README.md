@@ -28,7 +28,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 - **Rendering that holds up.** Claude runs in its flicker-free full-screen renderer (`CLAUDE_CODE_NO_FLICKER=1`), and the terminal implements everything that renderer uses: alternate screen, SGR mouse, synchronized output, bracketed paste, truecolor. Box-drawing and block characters are drawn as shapes, so borders and the logo line up at any font size. If a screen ever looks wrong, **Ctrl+Shift+L** repaints it, which replaces "resize the window to fix it".
 - **Knows what Claude is doing.** Claude panes start with hooks that report back to the terminal. The tab dot turns blue while Claude works, amber when it needs you (permission prompt), and green when it has finished. When the window or tab isn't in view you get a Windows notification; clicking it takes you to that pane.
 - **Tabs survive restarts.** Tabs, splits and folders are restored, and each Claude pane resumes its conversation.
-- **Projects first.** **Ctrl+Shift+T** opens a picker over `C:\Dev` (configurable): Enter starts Claude, Shift+Enter continues the last conversation, Ctrl+Enter opens a shell.
+- **Projects first.** **Ctrl+Shift+T** opens a picker listing your parent folders (such as `C:\Dev`) and the projects inside them: Enter starts Claude, Shift+Enter continues the last conversation, Ctrl+Enter opens a shell.
 - **Links.** Ctrl+click a file path (`src/app.ts:42`, `C:\x\File.cs(12,5)`) to open it in VS Code at that line, or a URL to open it in the browser.
 - **Paste and drop.** Ctrl+V pastes text; an image on the clipboard is saved as a PNG and pasted as a path, which Claude attaches as an image. Dropped files are pasted as paths.
 
@@ -56,7 +56,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 
 | Setting | Default | |
 | --- | --- | --- |
-| `projectRoots` | `["C:\\Dev"]` | Folders listed in the project picker |
+| `projectRoots` | Common code folders that exist (`C:\Dev`, `C:\Source`, `C:\Repos`, `%USERPROFILE%\source\repos`, `Documents\GitHub`, …), otherwise your home folder | Parent folders whose subfolders the project picker lists. Manage them in the picker with **Add parent folder…** and ✕; no restart needed |
 | `claudeFullscreen` | `true` | Force Claude's full-screen renderer; `false` leaves it to Claude's own `/tui` setting |
 | `shell` | PowerShell 7 if installed, else Windows PowerShell | Full command line for shell panes |
 | `claudeCommand`, `claudeArgs` | `claude` on PATH, `[]` | How Claude is started |

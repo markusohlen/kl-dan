@@ -48,11 +48,31 @@ const HOOKS_FILE = path.join(USER, 'claude-hooks.json');
 const UPDATE_FILE = path.join(USER, 'update.json');
 const CLIP_DIR = path.join(os.tmpdir(), 'claude-terminal');
 
+function detectProjectRoots() {
+  const home = os.homedir();
+  const candidates = [
+    'C:\\Dev', 'C:\\Source', 'C:\\Src', 'C:\\Repos', 'C:\\Projects', 'C:\\Code', 'C:\\Git',
+    'D:\\Dev', 'D:\\Source', 'D:\\Repos', 'D:\\Projects', 'D:\\Code',
+    path.join(home, 'source', 'repos'), path.join(home, 'repos'), path.join(home, 'Projects'),
+    path.join(home, 'Documents', 'GitHub'), path.join(home, 'dev'), path.join(home, 'code'),
+  ];
+  const found = [];
+  const seen = new Set();
+  for (const c of candidates) {
+    let real;
+    try { if (!fs.statSync(c).isDirectory()) continue; real = fs.realpathSync.native(c); } catch { continue; }
+    if (seen.has(real.toLowerCase())) continue;
+    seen.add(real.toLowerCase());
+    found.push(real);
+  }
+  return found.length ? found : [home];
+}
+
 const DEFAULT_SETTINGS = {
   fontFamily: "'Cascadia Mono', 'Cascadia Code', Consolas, monospace",
   fontSize: 14,
   lineHeight: 1.2,
-  projectRoots: fs.existsSync('C:\\Dev') ? ['C:\\Dev'] : [os.homedir()],
+  projectRoots: detectProjectRoots(),
   shell: '',
   claudeCommand: '',
   claudeArgs: [],
@@ -532,7 +552,29 @@ function flushState() {
   try { writeJsonAtomic(STATE_FILE, state); } catch { }
 }
 
-ipcMain.handle('projects:list', () => listProjects());
+ipcMain.handle('projects:list', () => ({ roots: settings.projectRoots || [], projects: listProjects() }));
+ipcMain.handle('settings:setProjectRoots', (_e, roots) => {
+  if (!Array.isArray(roots)) return { error: 'Invalid folder list.' };
+  let file = {};
+  if (fs.existsSync(SETTINGS_FILE)) {
+    try { file = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch (e) {
+      return { error: 'settings.json has a syntax error, so it was not changed: ' + e.message };
+    }
+  }
+  const clean = [];
+  const seen = new Set();
+  for (const r of roots) {
+    if (typeof r !== 'string' || !r.trim()) continue;
+    const full = path.resolve(r.trim());
+    if (seen.has(full.toLowerCase())) continue;
+    seen.add(full.toLowerCase());
+    clean.push(full);
+  }
+  file.projectRoots = clean;
+  writeJsonAtomic(SETTINGS_FILE, file);
+  settings.projectRoots = clean;
+  return { roots: clean };
+});
 ipcMain.handle('dialog:pickFolder', async (_e, start) => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: start || undefined });
   return r.canceled ? null : r.filePaths[0];
