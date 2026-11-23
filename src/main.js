@@ -1,0 +1,711 @@
+'use strict';
+
+const { app, BrowserWindow, ipcMain, Notification, clipboard, shell, dialog, Menu, nativeImage, screen } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const http = require('http');
+const crypto = require('crypto');
+const { spawn, execFile, execFileSync } = require('child_process');
+const { StringDecoder } = require('string_decoder');
+const { buildIcons } = require('./icon');
+const { LAUNCHER_SRC, cscPath, launcherCscArgs } = require('./launcher-build');
+
+const ROOT = path.join(__dirname, '..');
+const HOST_SRC = path.join(ROOT, 'host', 'ConptyHost.cs');
+const HOST_EXE = path.join(ROOT, 'bin', 'ctermhost.exe');
+const ICON_DIR = path.join(ROOT, 'assets');
+const ICON_PNG = path.join(ICON_DIR, 'icon.png');
+const ICON_ICO = path.join(ICON_DIR, 'icon.ico');
+const APP_ID = 'ClaudeTerminal';
+const DEBUG = process.env.CLAUDE_TERM_DEBUG === '1';
+const PROFILE = (process.env.CLAUDE_TERM_PROFILE || '').replace(/[^\w-]/g, '');
+// Set by the installed launcher (launcher/Launcher.cs); absent when running from a development checkout.
+const LAUNCHER = process.env.CLAUDE_TERM_LAUNCHER && fs.existsSync(process.env.CLAUDE_TERM_LAUNCHER) ? process.env.CLAUDE_TERM_LAUNCHER : null;
+const UPDATE_BRANCH = 'main';
+
+app.setName('Claude Terminal');
+if (PROFILE) app.setPath('userData', path.join(app.getPath('appData'), 'Claude Terminal ' + PROFILE));
+app.setAppUserModelId(APP_ID);
+if (DEBUG) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
+
+if (process.argv.includes('--install-shortcut')) {
+  app.whenReady().then(() => { installShortcut(); app.quit(); });
+  return;
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+  return;
+}
+
+const USER = app.getPath('userData');
+const SETTINGS_FILE = path.join(USER, 'settings.json');
+const STATE_FILE = path.join(USER, 'state.json');
+const HOOKS_FILE = path.join(USER, 'claude-hooks.json');
+const UPDATE_FILE = path.join(USER, 'update.json');
+const CLIP_DIR = path.join(os.tmpdir(), 'claude-terminal');
+
+const DEFAULT_SETTINGS = {
+  fontFamily: "'Cascadia Mono', 'Cascadia Code', Consolas, monospace",
+  fontSize: 14,
+  lineHeight: 1.2,
+  projectRoots: fs.existsSync('C:\\Dev') ? ['C:\\Dev'] : [os.homedir()],
+  shell: '',
+  claudeCommand: '',
+  claudeArgs: [],
+  claudeFullscreen: true,
+  scrollback: 10000,
+  notifications: true,
+  copyOnSelect: false,
+  confirmQuit: true,
+  theme: {},
+};
+
+let settings = DEFAULT_SETTINGS;
+let win = null;
+let hookPort = 0;
+const hookToken = crypto.randomBytes(24).toString('hex');
+const panes = new Map();
+let busyCount = 0;
+let pendingState = null;
+let stateTimer = null;
+let claudePath = null;
+let shellCommand = null;
+let vscodeFound = false;
+let gitPath = null;
+let quitting = false;
+let relaunchForUpdate = false;
+let updateInfo = null;
+let updateChecking = false;
+const toasts = new Set();
+
+// ------------------------------------------------------------------ setup
+
+function readJson(file, fallback) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; }
+}
+
+function writeJsonAtomic(file, data) {
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+function loadSettings() {
+  fs.mkdirSync(USER, { recursive: true });
+  const user = readJson(SETTINGS_FILE, null);
+  if (!user) writeJsonAtomic(SETTINGS_FILE, DEFAULT_SETTINGS);
+  settings = Object.assign({}, DEFAULT_SETTINGS, user || {});
+  settings.theme = Object.assign({}, (user && user.theme) || {});
+}
+
+// A running exe can be renamed but not overwritten, so a new build is swapped in by renaming.
+function swapInto(target, built) {
+  const old = target + '.old';
+  try { fs.rmSync(old, { force: true }); } catch { }
+  if (fs.existsSync(target)) fs.renameSync(target, old);
+  fs.renameSync(built, target);
+  try { fs.rmSync(old, { force: true }); } catch { }
+}
+
+function ensureHost() {
+  const srcTime = fs.statSync(HOST_SRC).mtimeMs;
+  if (fs.existsSync(HOST_EXE) && fs.statSync(HOST_EXE).mtimeMs >= srcTime) return;
+  fs.mkdirSync(path.dirname(HOST_EXE), { recursive: true });
+  const built = HOST_EXE + '.new.exe';
+  execFileSync(cscPath(), ['/nologo', '/target:winexe', '/optimize+', '/out:' + built, HOST_SRC], { windowsHide: true, stdio: 'pipe' });
+  swapInto(HOST_EXE, built);
+}
+
+// The installed launcher rebuilds itself from the repo's launcher/Launcher.cs whenever that source changes.
+function ensureLauncher() {
+  if (!LAUNCHER) return;
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(LAUNCHER_SRC)).update(fs.readFileSync(ICON_ICO)).digest('hex');
+  const stamp = LAUNCHER + '.source';
+  if (fs.existsSync(stamp) && fs.readFileSync(stamp, 'utf8') === hash) return;
+  const built = LAUNCHER + '.new.exe';
+  execFile(cscPath(), launcherCscArgs(built, ICON_ICO), { windowsHide: true }, err => {
+    if (err) { console.error('launcher build failed', err); return; }
+    try { swapInto(LAUNCHER, built); fs.writeFileSync(stamp, hash); } catch (e) { console.error('launcher swap failed', e); }
+  });
+}
+
+function ensureInstalledShortcut() {
+  if (!LAUNCHER || PROFILE) return;
+  const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Claude Terminal.lnk');
+  try {
+    const cur = shell.readShortcutLink(lnk);
+    if (cur.target.toLowerCase() === LAUNCHER.toLowerCase() && cur.appUserModelId === APP_ID) return;
+  } catch { }
+  shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', {
+    target: LAUNCHER,
+    cwd: path.dirname(LAUNCHER),
+    description: 'Terminal built for Claude Code',
+    icon: LAUNCHER,
+    iconIndex: 0,
+    appUserModelId: APP_ID,
+  });
+}
+
+// ------------------------------------------------------------------ updates (installed copies only)
+
+const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+function git(args, timeout) {
+  return new Promise(resolve => {
+    const env = Object.assign({}, process.env, { GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' });
+    execFile(gitPath, ['-C', ROOT, ...args], { windowsHide: true, timeout, env }, (err, stdout, stderr) =>
+      resolve({ ok: !err, out: String(stdout || '').trim(), err: String(stderr || '').trim() }));
+  });
+}
+
+function canUpdate() {
+  return !!(LAUNCHER && gitPath && fs.existsSync(path.join(ROOT, '.git')));
+}
+
+async function checkForUpdate() {
+  if (!canUpdate() || updateChecking) return;
+  updateChecking = true;
+  try {
+    const fetch = await git(['fetch', '--quiet', 'origin', UPDATE_BRANCH], 120000);
+    try { writeJsonAtomic(UPDATE_FILE, { lastCheck: today(), ok: fetch.ok, error: fetch.ok ? undefined : fetch.err }); } catch { }
+    if (!fetch.ok) return;
+    const range = 'HEAD..refs/remotes/origin/' + UPDATE_BRANCH;
+    const count = parseInt((await git(['rev-list', '--count', range], 15000)).out, 10) || 0;
+    if (count <= 0) return;
+    const log = await git(['log', '--format=%s', '-n', '8', range], 15000);
+    updateInfo = { count, subjects: log.out.split('\n').filter(Boolean) };
+    toRenderer('update', updateInfo);
+  } finally {
+    updateChecking = false;
+  }
+}
+
+// The launcher fetches on every start; while running, check once each morning.
+function scheduleUpdates() {
+  if (!canUpdate()) return;
+  if (process.env.CLAUDE_TERM_FETCH === 'ok') {
+    try { writeJsonAtomic(UPDATE_FILE, { lastCheck: today(), ok: true }); } catch { }
+  } else {
+    setTimeout(checkForUpdate, 15000);
+  }
+  setInterval(() => {
+    if (updateInfo || new Date().getHours() < 6) return;
+    if (readJson(UPDATE_FILE, {}).lastCheck !== today()) checkForUpdate();
+  }, 10 * 60 * 1000);
+}
+
+function ensureIcons() {
+  const srcTime = fs.statSync(path.join(__dirname, 'icon.js')).mtimeMs;
+  const fresh = f => fs.existsSync(f) && fs.statSync(f).mtimeMs >= srcTime;
+  if (fresh(ICON_PNG) && fresh(ICON_ICO)) return;
+  const { png, ico } = buildIcons();
+  fs.mkdirSync(ICON_DIR, { recursive: true });
+  fs.writeFileSync(ICON_PNG, png);
+  fs.writeFileSync(ICON_ICO, ico);
+}
+
+function installShortcut() {
+  ensureIcons();
+  const programs = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+  const options = {
+    target: process.execPath,
+    args: '"' + ROOT + '"',
+    cwd: ROOT,
+    description: 'Terminal built for Claude Code',
+    icon: ICON_ICO,
+    iconIndex: 0,
+    appUserModelId: APP_ID,
+  };
+  const lnk = path.join(programs, 'Claude Terminal.lnk');
+  const ok = shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', options);
+  console.log(ok ? 'Shortcut written: ' + lnk : 'Could not write shortcut: ' + lnk);
+}
+
+// Searched in JS rather than with where.exe, whose output uses the OEM codepage and mangles non-ASCII paths.
+function which(name) {
+  const dirs = (process.env.PATH || '').split(';').map(d => d.trim().replace(/^"|"$/g, '')).filter(Boolean);
+  const exts = ['.exe', '.cmd', '.bat', '.com'];
+  for (const ext of exts) {
+    for (const dir of dirs) {
+      const full = path.join(dir, name + ext);
+      try { if (fs.statSync(full).isFile()) return full; } catch { }
+    }
+  }
+  return null;
+}
+
+function resolveCommands() {
+  claudePath = settings.claudeCommand || which('claude');
+  if (!claudePath) {
+    const local = path.join(os.homedir(), '.local', 'bin', 'claude.exe');
+    if (fs.existsSync(local)) claudePath = local;
+  }
+  vscodeFound = !!which('code');
+  gitPath = which('git');
+  if (settings.shell) shellCommand = settings.shell;
+  else {
+    const pwsh = which('pwsh');
+    shellCommand = pwsh ? quoteArg(pwsh) + ' -NoLogo' : 'powershell.exe -NoLogo';
+  }
+}
+
+function writeHooksFile() {
+  const exe = HOST_EXE.replace(/\\/g, '/');
+  const command = (/\s/.test(exe) ? '"' + exe + '"' : exe) + ' hook';
+  const entry = [{ hooks: [{ type: 'command', command, timeout: 10 }] }];
+  const config = { hooks: {} };
+  for (const ev of ['SessionStart', 'UserPromptSubmit', 'Notification', 'Stop', 'SessionEnd']) config.hooks[ev] = entry;
+  writeJsonAtomic(HOOKS_FILE, config);
+}
+
+// CommandLineToArgvW quoting.
+function quoteArg(a) {
+  a = String(a);
+  if (a && !/[\s"]/.test(a)) return a;
+  let r = '"';
+  let bs = 0;
+  for (const ch of a) {
+    if (ch === '\\') { bs++; continue; }
+    if (ch === '"') { r += '\\'.repeat(bs * 2 + 1) + '"'; bs = 0; continue; }
+    r += '\\'.repeat(bs) + ch;
+    bs = 0;
+  }
+  return r + '\\'.repeat(bs * 2) + '"';
+}
+
+function commandLine(exe, args) {
+  const parts = [quoteArg(exe), ...args.map(quoteArg)].join(' ');
+  return /\.(cmd|bat)$/i.test(exe) ? 'cmd.exe /d /s /c "' + parts + '"' : parts;
+}
+
+function paneEnv(id) {
+  const env = Object.assign({}, process.env);
+  // Started from inside a Claude Code session (e.g. while developing): don't leak its session markers into new sessions.
+  if (env.CLAUDECODE) {
+    const agentOnly = ['NO_COLOR', 'GIT_TERMINAL_PROMPT', 'GIT_EDITOR', 'GIT_ASKPASS', 'NoDefaultCurrentDirectoryInExePath'];
+    for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k.startsWith('CLAUDE_') || agentOnly.includes(k)) delete env[k];
+  }
+  for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_') || k.startsWith('CLAUDE_TERM_')) delete env[k];
+  env.CLAUDE_TERM_PORT = String(hookPort);
+  env.CLAUDE_TERM_TOKEN = hookToken;
+  env.CLAUDE_TERM_PANE = id;
+  env.COLORTERM = 'truecolor';
+  if (settings.claudeFullscreen) env.CLAUDE_CODE_NO_FLICKER = '1';
+  else delete env.CLAUDE_CODE_NO_FLICKER;
+  return env;
+}
+
+// ------------------------------------------------------------------ panes
+
+function frame(type, payload) {
+  const h = Buffer.alloc(5);
+  h[0] = type;
+  h.writeInt32LE(payload.length, 1);
+  return Buffer.concat([h, payload]);
+}
+
+function sendFrame(p, type, payload) {
+  if (!p.proc || p.closed) return;
+  try { p.proc.stdin.write(frame(type, payload)); } catch { }
+}
+
+function toRenderer(channel, ...args) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+function flushPane(p) {
+  p.timer = null;
+  if (!p.out) return;
+  const data = p.out;
+  p.out = '';
+  p.unacked += data.length;
+  toRenderer('pty:data', p.id, data);
+  if (!p.paused && p.unacked > 4 * 1024 * 1024) { p.paused = true; p.proc.stdout.pause(); }
+}
+
+function spawnPane(opts) {
+  const id = String(opts.id);
+  if (panes.has(id)) killPane(id);
+  let cmd;
+  if (opts.kind === 'claude') {
+    if (!claudePath) return { ok: false, error: 'Claude Code (claude.exe) was not found on PATH. Set "claudeCommand" in settings.' };
+    const args = ['--settings', HOOKS_FILE];
+    if (opts.resume) args.push('--resume', String(opts.resume));
+    else if (opts.continue) args.push('--continue');
+    for (const a of settings.claudeArgs || []) args.push(String(a));
+    cmd = commandLine(claudePath, args);
+  } else {
+    cmd = shellCommand;
+  }
+  const cwd = opts.cwd && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
+  const cols = Math.max(2, Math.min(1000, opts.cols | 0 || 100));
+  const rows = Math.max(1, Math.min(500, opts.rows | 0 || 30));
+  let proc;
+  try {
+    proc = spawn(HOST_EXE, ['run', String(cols), String(rows), cwd, cmd], {
+      cwd, env: paneEnv(id), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
+    });
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+  const p = { id, proc, out: '', timer: null, unacked: 0, paused: false, closed: false, err: '' };
+  panes.set(id, p);
+  const decoder = new StringDecoder('utf8');
+  proc.stdout.on('data', chunk => {
+    p.out += decoder.write(chunk);
+    if (!p.timer) p.timer = setTimeout(() => flushPane(p), 4);
+  });
+  proc.stderr.on('data', chunk => { p.err += chunk.toString('utf8'); });
+  proc.stdin.on('error', () => { });
+  proc.on('error', e => { p.err += e.message; });
+  proc.on('close', code => {
+    p.out += decoder.end();
+    if (p.timer) clearTimeout(p.timer);
+    flushPane(p);
+    p.closed = true;
+    if (panes.get(id) === p) panes.delete(id);
+    toRenderer('pty:exit', id, code, p.err.replace(/^ctermhost: /, '').trim());
+  });
+  return { ok: true, cwd };
+}
+
+function killPane(id) {
+  const p = panes.get(id);
+  if (!p) return;
+  panes.delete(id);
+  sendFrame(p, 2, Buffer.alloc(0));
+  try { p.proc.stdin.end(); } catch { }
+  const proc = p.proc;
+  setTimeout(() => { if (proc.exitCode === null) { try { proc.kill(); } catch { } } }, 4000);
+}
+
+ipcMain.handle('pty:spawn', (_e, opts) => spawnPane(opts || {}));
+ipcMain.on('pty:write', (_e, id, data) => {
+  const p = panes.get(String(id));
+  if (p && typeof data === 'string' && data) sendFrame(p, 0, Buffer.from(data, 'utf8'));
+});
+ipcMain.on('pty:resize', (_e, id, cols, rows) => {
+  const p = panes.get(String(id));
+  if (!p) return;
+  const b = Buffer.alloc(4);
+  b.writeInt16LE(Math.max(2, Math.min(1000, cols | 0)), 0);
+  b.writeInt16LE(Math.max(1, Math.min(500, rows | 0)), 2);
+  sendFrame(p, 1, b);
+});
+ipcMain.on('pty:kill', (_e, id) => killPane(String(id)));
+ipcMain.on('pty:ack', (_e, id, n) => {
+  const p = panes.get(String(id));
+  if (!p) return;
+  p.unacked = Math.max(0, p.unacked - (n | 0));
+  if (p.paused && p.unacked < 512 * 1024) { p.paused = false; p.proc.stdout.resume(); }
+});
+
+// ------------------------------------------------------------------ hook + debug server
+
+function readBody(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', c => {
+      size += c.length;
+      if (size > limit) { reject(new Error('too large')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    req.on('error', reject);
+  });
+}
+
+function startServer() {
+  return new Promise(resolve => {
+    const server = http.createServer(async (req, res) => {
+      const done = (code, body, type) => { res.writeHead(code, { 'Content-Type': type || 'text/plain' }); res.end(body); };
+      try {
+        if (req.headers['x-token'] !== hookToken) return done(403, 'forbidden');
+        if (req.method === 'POST' && req.url === '/hook') {
+          const body = await readBody(req, 1024 * 1024);
+          let payload = {};
+          try { payload = JSON.parse(body); } catch { }
+          toRenderer('hook', String(req.headers['x-pane'] || ''), payload);
+          return done(200, 'ok');
+        }
+        if (DEBUG && req.method === 'POST' && req.url === '/debug/exec') {
+          const code = await readBody(req, 1024 * 1024);
+          const result = await win.webContents.executeJavaScript(code, true);
+          return done(200, JSON.stringify(result === undefined ? null : result), 'application/json');
+        }
+        if (DEBUG && req.method === 'GET' && req.url === '/debug/shot') {
+          win.webContents.invalidate();
+          await new Promise(r => setTimeout(r, 120));
+          const img = await win.webContents.capturePage();
+          return done(200, img.toPNG(), 'image/png');
+        }
+        if (DEBUG && req.method === 'POST' && req.url === '/debug/key') {
+          const ev = JSON.parse(await readBody(req, 65536));
+          win.focus();
+          win.webContents.sendInputEvent({ type: 'keyDown', keyCode: ev.keyCode, modifiers: ev.modifiers || [] });
+          if (ev.char) win.webContents.sendInputEvent({ type: 'char', keyCode: ev.char, modifiers: ev.modifiers || [] });
+          win.webContents.sendInputEvent({ type: 'keyUp', keyCode: ev.keyCode, modifiers: ev.modifiers || [] });
+          return done(200, 'ok');
+        }
+        if (DEBUG && req.method === 'POST' && req.url === '/debug/update-check') {
+          await checkForUpdate();
+          return done(200, JSON.stringify({ canUpdate: canUpdate(), updateInfo }), 'application/json');
+        }
+        if (DEBUG && req.method === 'POST' && req.url === '/debug/mouse') {
+          const ev = JSON.parse(await readBody(req, 65536));
+          win.webContents.sendInputEvent(ev);
+          return done(200, 'ok');
+        }
+        done(404, 'not found');
+      } catch (e) {
+        done(500, String(e && e.stack || e));
+      }
+    });
+    server.listen(0, '127.0.0.1', () => {
+      hookPort = server.address().port;
+      if (DEBUG) writeJsonAtomic(path.join(USER, 'debug.json'), { port: hookPort, token: hookToken });
+      resolve();
+    });
+  });
+}
+
+// ------------------------------------------------------------------ app IPC
+
+function listProjects() {
+  const out = [];
+  const seen = new Set();
+  for (const root of settings.projectRoots || []) {
+    let entries = [];
+    try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { continue; }
+    for (const e of entries) {
+      if (!e.isDirectory() || e.name.startsWith('.') || e.name.startsWith('$')) continue;
+      const full = path.join(root, e.name);
+      const key = full.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name: e.name, path: full });
+    }
+  }
+  out.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  return out;
+}
+
+function themeBackground() {
+  return (settings.theme && settings.theme.background) || '#181818';
+}
+
+ipcMain.handle('app:init', () => ({
+  settings,
+  state: readJson(STATE_FILE, null),
+  home: os.homedir(),
+  claudeFound: !!claudePath,
+  settingsFile: SETTINGS_FILE,
+  debug: DEBUG,
+  update: updateInfo,
+}));
+
+ipcMain.on('update:restart', () => {
+  if (!win || !LAUNCHER) return;
+  relaunchForUpdate = true;
+  win.close();
+});
+
+ipcMain.on('state:save', (_e, state) => {
+  pendingState = state;
+  if (!stateTimer) stateTimer = setTimeout(flushState, 400);
+});
+
+function flushState() {
+  if (stateTimer) { clearTimeout(stateTimer); stateTimer = null; }
+  if (!pendingState) return;
+  const state = pendingState;
+  pendingState = null;
+  if (win && !win.isDestroyed()) {
+    const b = win.getNormalBounds();
+    state.window = { x: b.x, y: b.y, width: b.width, height: b.height, maximized: win.isMaximized() };
+  }
+  try { writeJsonAtomic(STATE_FILE, state); } catch { }
+}
+
+ipcMain.handle('projects:list', () => listProjects());
+ipcMain.handle('dialog:pickFolder', async (_e, start) => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: start || undefined });
+  return r.canceled ? null : r.filePaths[0];
+});
+ipcMain.handle('fs:stat', (_e, p) => {
+  try {
+    const st = fs.statSync(String(p));
+    return { exists: true, isDir: st.isDirectory() };
+  } catch {
+    return { exists: false, isDir: false };
+  }
+});
+ipcMain.on('open:file', (_e, target) => {
+  if (!target || typeof target.path !== 'string') return;
+  let st;
+  try { st = fs.statSync(target.path); } catch { return; }
+  if (st.isDirectory()) { shell.openPath(target.path); return; }
+  if (vscodeFound) {
+    const p = target.path.replace(/\\/g, '/');
+    const suffix = target.line ? ':' + target.line + (target.col ? ':' + target.col : '') : '';
+    shell.openExternal('vscode://file/' + encodeURI(p).replace(/#/g, '%23').replace(/\?/g, '%3F') + suffix);
+  } else {
+    shell.openPath(target.path);
+  }
+});
+ipcMain.on('open:url', (_e, url) => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
+});
+ipcMain.on('open:settings', () => shell.openPath(SETTINGS_FILE));
+ipcMain.handle('clip:read', async () => {
+  const text = await clipboard.readText().catch(() => '');
+  const hasImage = !text && await clipboard.has('image/png').catch(() => false);
+  return { text, hasImage };
+});
+ipcMain.on('clip:write', (_e, text) => { if (typeof text === 'string') clipboard.writeText(text).catch(() => { }); });
+ipcMain.handle('clip:saveImage', async () => {
+  const items = await clipboard.read().catch(() => []);
+  const item = items.find(i => i.types.includes('image/png'));
+  if (!item) return null;
+  const blob = await item.getType('image/png');
+  const data = Buffer.from(await blob.arrayBuffer());
+  if (!data.length) return null;
+  fs.mkdirSync(CLIP_DIR, { recursive: true });
+  const file = path.join(CLIP_DIR, 'clipboard-' + new Date().toISOString().replace(/[:.]/g, '-') + '.png');
+  fs.writeFileSync(file, data);
+  return file;
+});
+ipcMain.on('notify', (_e, n) => {
+  if (!settings.notifications || !Notification.isSupported() || !n) return;
+  const toast = new Notification({ title: String(n.title || 'Claude Terminal'), body: String(n.body || ''), icon: ICON_PNG, silent: false });
+  toasts.add(toast);
+  toast.on('click', () => {
+    if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+    toRenderer('focus-pane', n.paneId);
+  });
+  toast.on('close', () => toasts.delete(toast));
+  setTimeout(() => toasts.delete(toast), 60000);
+  toast.show();
+});
+ipcMain.on('win:attention', (_e, on) => { if (win && !win.isFocused()) win.flashFrame(!!on); });
+ipcMain.on('win:title', (_e, title) => { if (win && typeof title === 'string') win.setTitle(title); });
+ipcMain.on('state:busy', (_e, n) => { busyCount = n | 0; });
+
+// ------------------------------------------------------------------ window
+
+function validBounds(b) {
+  if (!b || !b.width || !b.height) return null;
+  const visible = screen.getAllDisplays().some(d => {
+    const a = d.workArea;
+    return b.x < a.x + a.width - 50 && b.x + b.width > a.x + 50 && b.y < a.y + a.height - 50 && b.y + 30 > a.y;
+  });
+  return visible ? b : null;
+}
+
+function createWindow() {
+  const state = readJson(STATE_FILE, null);
+  const bounds = validBounds(state && state.window);
+  win = new BrowserWindow({
+    width: bounds ? bounds.width : 1280,
+    height: bounds ? bounds.height : 820,
+    x: bounds ? bounds.x : undefined,
+    y: bounds ? bounds.y : undefined,
+    minWidth: 400,
+    minHeight: 250,
+    title: 'Claude Terminal',
+    backgroundColor: themeBackground(),
+    icon: nativeImage.createFromPath(ICON_PNG),
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+  // The taskbar takes its button and pin icon from these window properties, not from the window icon.
+  win.setAppDetails({
+    appId: APP_ID,
+    appIconPath: LAUNCHER || ICON_ICO,
+    appIconIndex: 0,
+    relaunchCommand: LAUNCHER ? '"' + LAUNCHER + '"' : '"' + process.execPath + '" "' + ROOT + '"',
+    relaunchDisplayName: 'Claude Terminal',
+  });
+  if (state && state.window && state.window.maximized) win.maximize();
+  win.once('ready-to-show', () => win.show());
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', e => e.preventDefault());
+  win.on('focus', () => { win.flashFrame(false); toRenderer('win:focus', true); });
+  win.on('blur', () => toRenderer('win:focus', false));
+  win.on('close', e => {
+    if (quitting) return;
+    if (settings.confirmQuit && busyCount > 0) {
+      const choice = dialog.showMessageBoxSync(win, {
+        type: 'question',
+        buttons: ['Quit', 'Cancel'],
+        defaultId: 1,
+        cancelId: 1,
+        title: 'Claude Terminal',
+        message: busyCount === 1 ? 'Claude is still working in 1 pane.' : 'Claude is still working in ' + busyCount + ' panes.',
+        detail: 'Quitting stops them. Claude panes reopen with their conversation next time.',
+      });
+      if (choice !== 0) { e.preventDefault(); relaunchForUpdate = false; return; }
+    }
+    quitting = true;
+    if (relaunchForUpdate) app.relaunch({ execPath: LAUNCHER, args: [] });
+    flushState();
+    for (const id of [...panes.keys()]) killPane(id);
+  });
+  win.on('closed', () => { win = null; });
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+}
+
+// Chromium moves switches ahead of positional arguments, so the folder is taken as any existing directory argument.
+function openFolderArg(argv, cwd) {
+  for (const a of argv.slice(1)) {
+    if (!a || a.startsWith('-')) continue;
+    const full = path.resolve(cwd || process.cwd(), a);
+    if (full.toLowerCase() === ROOT.toLowerCase()) continue;
+    try { if (fs.statSync(full).isDirectory()) return full; } catch { }
+  }
+  return null;
+}
+
+app.on('second-instance', (_e, argv, cwd) => {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  const dir = openFolderArg(argv, cwd);
+  if (dir) toRenderer('open-folder', dir);
+});
+
+app.whenReady().then(async () => {
+  Menu.setApplicationMenu(null);
+  loadSettings();
+  try {
+    ensureHost();
+  } catch (e) {
+    dialog.showErrorBox('Claude Terminal', 'Could not build the console host (bin\\ctermhost.exe):\n\n' + (e.stderr ? e.stderr.toString() : e.message));
+    app.quit();
+    return;
+  }
+  ensureIcons();
+  resolveCommands();
+  writeHooksFile();
+  await startServer();
+  createWindow();
+  try { ensureInstalledShortcut(); } catch (e) { console.error('shortcut', e); }
+  try { ensureLauncher(); } catch (e) { console.error('launcher', e); }
+  scheduleUpdates();
+  const dir = openFolderArg(process.argv);
+  if (dir) win.webContents.once('did-finish-load', () => setTimeout(() => toRenderer('open-folder', dir), 300));
+});
+
+app.on('window-all-closed', () => app.quit());

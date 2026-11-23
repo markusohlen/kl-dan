@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'">
+  <title>Claude Terminal</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <div id="tabbar">
+      <div id="tabs" role="tablist"></div>
+      <button id="add-tab" class="bar-btn" title="New tab (Ctrl+Shift+T)">+</button>
+      <div class="spacer"></div>
+      <button id="update-btn" hidden>Update ready · Restart</button>
+      <button id="help-btn" class="bar-btn" title="Keyboard shortcuts (F1)">?</button>
+      <button id="settings-btn" class="bar-btn" title="Settings (Ctrl+,)">⚙</button>
+    </div>
+    <div id="workspace">
+      <div id="empty">
+        <div class="empty-title">No open tabs</div>
+        <div class="empty-hint">Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd> to open a project</div>
+      </div>
+    </div>
+  </div>
+  <div id="overlay" hidden></div>
+  <script src="vt.js"></script>
+  <script src="view.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
