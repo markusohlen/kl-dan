@@ -21,7 +21,7 @@ To ship a change: push to `main`. After upgrading Electron (`npm install electro
 
 ## Development
 
-Run `npm start` in this folder. `npm run shortcut` makes a Start Menu entry for the development copy.
+Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (dev)** Start Menu entry. The development copy uses its own app ID, so it never takes over the installed app's Start Menu entry or notifications.
 
 ## What it does differently
 

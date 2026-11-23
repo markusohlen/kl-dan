@@ -112,7 +112,11 @@ static class Launcher
             failure = EnsureRuntime(ui);
         });
         if (failure != null) { Error(failure); return false; }
-        if (!testMode) Register();
+        if (!testMode)
+        {
+            Register();
+            CreateShortcut();
+        }
         Log("installed from " + repoUrl);
         return true;
     }
@@ -130,6 +134,28 @@ static class Launcher
             k.SetValue("DisplayVersion", "1.0");
             k.SetValue("NoModify", 1, RegistryValueKind.DWord);
             k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
+        }
+    }
+
+    // The app adds its AppUserModelID to this shortcut on first start; notifications need that.
+    static void CreateShortcut()
+    {
+        try
+        {
+            string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Title + ".lnk");
+            Type shellType = Type.GetTypeFromProgID("WScript.Shell");
+            object shell = Activator.CreateInstance(shellType);
+            object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
+            Type t = sc.GetType();
+            t.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exePath });
+            t.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { installDir });
+            t.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { exePath + ",0" });
+            t.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Terminal built for Claude Code" });
+            t.InvokeMember("Save", BindingFlags.InvokeMethod, null, sc, null);
+        }
+        catch (Exception e)
+        {
+            Log("shortcut failed: " + e.Message);
         }
     }
 

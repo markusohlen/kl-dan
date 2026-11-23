@@ -17,11 +17,13 @@ const HOST_EXE = path.join(ROOT, 'bin', 'ctermhost.exe');
 const ICON_DIR = path.join(ROOT, 'assets');
 const ICON_PNG = path.join(ICON_DIR, 'icon.png');
 const ICON_ICO = path.join(ICON_DIR, 'icon.ico');
-const APP_ID = 'ClaudeTerminal';
 const DEBUG = process.env.CLAUDE_TERM_DEBUG === '1';
 const PROFILE = (process.env.CLAUDE_TERM_PROFILE || '').replace(/[^\w-]/g, '');
 // Set by the installed launcher (launcher/Launcher.cs); absent when running from a development checkout.
 const LAUNCHER = process.env.CLAUDE_TERM_LAUNCHER && fs.existsSync(process.env.CLAUDE_TERM_LAUNCHER) ? process.env.CLAUDE_TERM_LAUNCHER : null;
+// Windows shows one Start entry per app ID, and Electron creates its own "Electron" shortcut for notifications
+// when none carries the ID, so a development copy must not share the installed app's ID.
+const APP_ID = LAUNCHER ? 'ClaudeTerminal' : 'ClaudeTerminal.Dev';
 const UPDATE_BRANCH = 'main';
 
 app.setName('Claude Terminal');
@@ -218,7 +220,7 @@ function installShortcut() {
     iconIndex: 0,
     appUserModelId: APP_ID,
   };
-  const lnk = path.join(programs, 'Claude Terminal.lnk');
+  const lnk = path.join(programs, 'Claude Terminal (dev).lnk');
   const ok = shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', options);
   console.log(ok ? 'Shortcut written: ' + lnk : 'Could not write shortcut: ' + lnk);
 }
