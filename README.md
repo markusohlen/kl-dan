@@ -52,17 +52,32 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 
 ## Settings
 
-`%APPDATA%\Claude Terminal\settings.json` (Ctrl+, opens it; restart to apply):
+Your personal configuration lives in `%APPDATA%\Claude Terminal\settings.json`; Ctrl+, opens it.
 
-| Setting | Default | |
+- **Only you change it.** Updates from this repository never overwrite it. The one exception is `projectRoots`, which the project picker's **Add parent folder…** and ✕ buttons edit.
+- **Restart to apply.** Edits made in the file take effect after a restart; picker changes apply right away.
+- **New settings use their defaults.** If a later version adds a setting, it uses its default without being written into your file.
+
+### Folders and programs
+
+| Setting | Default | What it does |
 | --- | --- | --- |
-| `projectRoots` | Common code folders that exist (`C:\Dev`, `C:\Source`, `C:\Repos`, `%USERPROFILE%\source\repos`, `Documents\GitHub`, …), otherwise your home folder | Parent folders whose subfolders the project picker lists. Manage them in the picker with **Add parent folder…** and ✕; no restart needed |
-| `claudeFullscreen` | `true` | Force Claude's full-screen renderer; `false` leaves it to Claude's own `/tui` setting |
-| `shell` | PowerShell 7 if installed, else Windows PowerShell | Full command line for shell panes |
-| `claudeCommand`, `claudeArgs` | `claude` on PATH, `[]` | How Claude is started |
-| `fontFamily`, `fontSize`, `lineHeight` | Cascadia Mono, 14, 1.2 | |
-| `notifications`, `copyOnSelect`, `confirmQuit` | `true`, `false`, `true` | |
-| `theme` | | Override `background`, `foreground`, `cursor`, `selection`, `palette` (16 colours) |
+| `projectRoots` | Common code folders that exist (`C:\Dev`, `C:\Source`, `C:\Src`, `C:\Repos`, `C:\Projects`, `C:\Code`, `C:\Git`, the same names on `D:`, and `source\repos`, `repos`, `Projects`, `Documents\GitHub`, `dev`, `code` in your user folder), otherwise your home folder | The parent folders in the project picker (Ctrl+Shift+T); their subfolders are listed as projects. Manage them in the picker with **Add parent folder…** and ✕; no restart needed. |
+| `shell` | `""`: PowerShell 7 if installed, otherwise Windows PowerShell | The full command line for shell panes, for example `"cmd.exe"`, or `"\"C:\\Program Files\\Git\\bin\\bash.exe\" --login -i"` for Git Bash. |
+| `claudeCommand` | `""`: `claude` on PATH, then `%USERPROFILE%\.local\bin\claude.exe` | Which Claude Code program to run. Set it only if Claude lives somewhere unusual or you want a specific build, e.g. `"C:\\Tools\\claude.exe"`. A `.cmd` (npm install) also works. |
+| `claudeArgs` | `[]` | Extra command-line options added every time the terminal starts Claude in a Claude pane. For example, `["--model", "claude-opus-5-5"]` always picks that model, and `["--add-dir", "C:\\Dev\\Shared"]` gives every session access to an extra folder. They come after the terminal's own options (`--settings` for the status hooks, plus `--resume` or `--continue` when continuing a conversation). They don't apply to `claude` typed by hand in a shell pane. |
+| `claudeFullscreen` | `true` | `true` makes Claude use its flicker-free full-screen renderer (`CLAUDE_CODE_NO_FLICKER=1`), which keeps its UI from disappearing or garbling. `false` leaves it to Claude's own `/tui` setting. |
+
+### Looks and behaviour
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `fontFamily`, `fontSize`, `lineHeight` | Cascadia Mono, `14`, `1.2` | The terminal font. Ctrl+= / Ctrl+- zoom is remembered separately; `fontSize` is the starting size and what Ctrl+0 resets to. |
+| `scrollback` | `10000` | How many lines a pane keeps for scrolling back. Claude's full-screen mode keeps its own history, so this mostly affects shell panes. |
+| `notifications` | `true` | Windows notifications when Claude needs you or finishes while you're looking elsewhere. Turning it off keeps the coloured tab dots. |
+| `copyOnSelect` | `false` | `true` copies text as soon as you select it, without needing Ctrl+C. |
+| `confirmQuit` | `true` | Asks before closing the window while Claude is working in a pane. |
+| `theme` | `{}` | Colour overrides: `background`, `foreground`, `cursor` (also the accent colour), `cursorText`, `selection`, `link`, `searchMatch`, `searchCurrent`, and `palette` (a list of 16 colours). For example, `{ "background": "#101418", "cursor": "#4ea1ff" }`. |
 
 ## How it works
 
