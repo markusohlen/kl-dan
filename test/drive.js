@@ -7,7 +7,8 @@ const fs = require('fs');
 const path = require('path');
 const http = require('http');
 
-const cfg = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, 'Claude Terminal', 'debug.json'), 'utf8'));
+const profile = process.env.CLAUDE_TERM_PROFILE ? ' ' + process.env.CLAUDE_TERM_PROFILE : '';
+const cfg = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, 'Claude Terminal' + profile, 'debug.json'), 'utf8'));
 
 function request(method, url, body) {
   return new Promise((resolve, reject) => {
@@ -30,6 +31,7 @@ function request(method, url, body) {
   else if (cmd === 'shot') { r = await request('GET', '/debug/shot'); if (r.status === 200) { fs.writeFileSync(a, r.body); console.log('saved ' + a); return; } }
   else if (cmd === 'key') r = await request('POST', '/debug/key', JSON.stringify({ keyCode: a, modifiers: b ? b.split(',').filter(Boolean) : [], char: c }));
   else if (cmd === 'mouse') r = await request('POST', '/debug/mouse', a);
+  else if (cmd === 'update-check') r = await request('POST', '/debug/update-check');
   else throw new Error('unknown command');
   console.log(r.status === 200 ? r.body.toString() : 'HTTP ' + r.status + ': ' + r.body.toString());
 })().catch(e => { console.error(e.message); process.exit(1); });
