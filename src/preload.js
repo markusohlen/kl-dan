@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld('ct', {
   setTitle: t => ipcRenderer.send('win:title', t),
   pathForFile: file => webUtils.getPathForFile(file),
   restartForUpdate: () => ipcRenderer.send('update:restart'),
+  capture: (id, screen) => ipcRenderer.invoke('pty:capture', id, screen),
   on: (channel, fn) => {
     if (!EVENTS.has(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));

@@ -137,7 +137,7 @@ static class Launcher
         }
     }
 
-    // The app adds its AppUserModelID to this shortcut on first start; notifications need that.
+    // The app adds its AppUserModelID and toast activator CLSID to this shortcut on first start; notifications need those.
     static void CreateShortcut()
     {
         try
@@ -148,6 +148,8 @@ static class Launcher
             object sc = shellType.InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { lnk });
             Type t = sc.GetType();
             t.InvokeMember("TargetPath", BindingFlags.SetProperty, null, sc, new object[] { exePath });
+            // An existing shortcut keeps its old arguments unless they are cleared.
+            t.InvokeMember("Arguments", BindingFlags.SetProperty, null, sc, new object[] { "" });
             t.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, sc, new object[] { installDir });
             t.InvokeMember("IconLocation", BindingFlags.SetProperty, null, sc, new object[] { exePath + ",0" });
             t.InvokeMember("Description", BindingFlags.SetProperty, null, sc, new object[] { "Terminal built for Claude Code" });

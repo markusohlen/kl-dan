@@ -29,6 +29,9 @@ const UPDATE_BRANCH = 'main';
 app.setName('Claude Terminal');
 if (PROFILE) app.setPath('userData', path.join(app.getPath('appData'), 'Claude Terminal ' + PROFILE));
 app.setAppUserModelId(APP_ID);
+// Toast notifications need a Start Menu shortcut carrying the app ID and this CLSID; a fixed value keeps it stable across runs.
+const TOAST_CLSID = LAUNCHER ? '{8E2C4B1A-5D3F-4A6E-9B7C-1F2E3D4C5B6A}' : '{3B9D2E7F-6A1C-4F8B-A2D5-7E4C1B9F0D3E}';
+app.setToastActivatorCLSID(TOAST_CLSID);
 if (DEBUG) app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 if (process.argv.includes('--install-shortcut')) {
@@ -153,21 +156,84 @@ function ensureLauncher() {
   });
 }
 
-function ensureInstalledShortcut() {
-  if (!LAUNCHER || PROFILE) return;
-  const lnk = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Claude Terminal.lnk');
-  try {
-    const cur = shell.readShortcutLink(lnk);
-    if (cur.target.toLowerCase() === LAUNCHER.toLowerCase() && cur.appUserModelId === APP_ID) return;
-  } catch { }
-  shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', {
+const PROGRAMS_DIR = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
+const PINNED_DIR = path.join(app.getPath('appData'), 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar');
+const samePath = (a, b) => !!a && !!b && path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+
+function readLink(file) {
+  try { return fs.existsSync(file) ? shell.readShortcutLink(file) : null; } catch { return null; }
+}
+
+function launcherShortcut() {
+  return {
     target: LAUNCHER,
+    args: '',
     cwd: path.dirname(LAUNCHER),
     description: 'Terminal built for Claude Code',
     icon: LAUNCHER,
     iconIndex: 0,
     appUserModelId: APP_ID,
-  });
+    toastActivatorClsid: TOAST_CLSID,
+  };
+}
+
+function ensureInstalledShortcut() {
+  if (!LAUNCHER || PROFILE) return;
+  const lnk = path.join(PROGRAMS_DIR, 'Claude Terminal.lnk');
+  const cur = readLink(lnk);
+  if (cur && samePath(cur.target, LAUNCHER) && !cur.args && cur.appUserModelId === APP_ID &&
+    String(cur.toastActivatorClsid).toUpperCase() === TOAST_CLSID) return;
+  shell.writeShortcutLink(lnk, 'create', launcherShortcut());
+}
+
+// The shortcut of ours that Windows should list for APP_ID, if there is one.
+function ownShortcut() {
+  if (PROFILE) return null;
+  const lnk = path.join(PROGRAMS_DIR, LAUNCHER ? 'Claude Terminal.lnk' : 'Claude Terminal (dev).lnk');
+  const cur = readLink(lnk);
+  return cur && cur.appUserModelId === APP_ID ? lnk : null;
+}
+
+// Electron keeps "<exe product name>.lnk" (Electron.lnk) in the Start Menu for toast notifications and recreates it
+// at every start, pointing at the bare electron.exe with no app and no icon. Windows lists one Start entry per app ID,
+// so that shortcut hides ours, and taskbar pins made from it open an empty Electron window. Electron also registers
+// the bare electron.exe as the COM server that starts the app from a notification. Once Electron has done this,
+// remove its shortcut (ours carries the same app ID and CLSID), repair pins made from it, and register the launcher.
+function repairElectronShortcuts() {
+  if (!ownShortcut()) return;
+  if (LAUNCHER) {
+    for (const f of fs.existsSync(PINNED_DIR) ? fs.readdirSync(PINNED_DIR) : []) {
+      const file = path.join(PINNED_DIR, f);
+      const cur = f.toLowerCase().endsWith('.lnk') ? readLink(file) : null;
+      if (cur && cur.appUserModelId === APP_ID && path.basename(cur.target).toLowerCase() === 'electron.exe') {
+        try { shell.writeShortcutLink(file, 'create', launcherShortcut()); } catch (e) { console.error('pin', e); }
+      }
+    }
+  }
+  const stray = path.join(PROGRAMS_DIR, 'Electron.lnk');
+  const serverKey = () => 'HKCU\\Software\\Classes\\CLSID\\' + app.toastActivatorCLSID + '\\LocalServer32';
+  let shortcutDone = false;
+  let serverDone = !LAUNCHER;
+  let tries = 0;
+  const step = () => {
+    if (!shortcutDone) {
+      const cur = readLink(stray);
+      if (cur && cur.appUserModelId === APP_ID && samePath(cur.target, process.execPath)) {
+        try { fs.unlinkSync(stray); shortcutDone = true; } catch (e) { console.error('stray shortcut', e); }
+      }
+    }
+    if (!serverDone) {
+      execFile('reg', ['query', serverKey(), '/ve'], { windowsHide: true }, (err, stdout) => {
+        if (err || !String(stdout).toLowerCase().includes(process.execPath.toLowerCase())) return;
+        serverDone = true;
+        execFile('reg', ['add', serverKey(), '/ve', '/d', '"' + LAUNCHER + '"', '/f'], { windowsHide: true }, e => { if (e) console.error('activator', e); });
+      });
+    }
+    if ((!shortcutDone || !serverDone) && ++tries < 40) setTimeout(step, 500);
+  };
+  // Creating the notification presenter is what makes Electron write both, so do it now rather than at the first toast.
+  Notification.isSupported();
+  setTimeout(step, 500);
 }
 
 // ------------------------------------------------------------------ updates (installed copies only)
@@ -239,6 +305,7 @@ function installShortcut() {
     icon: ICON_ICO,
     iconIndex: 0,
     appUserModelId: APP_ID,
+    toastActivatorClsid: TOAST_CLSID,
   };
   const lnk = path.join(programs, 'Claude Terminal (dev).lnk');
   const ok = shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', options);
@@ -337,11 +404,41 @@ function toRenderer(channel, ...args) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, ...args);
 }
 
+// Each pane keeps the tail of its output and size changes, so a garbled screen can be saved and replayed (Ctrl+Shift+L).
+const RECORD_LIMIT = 4 * 1024 * 1024;
+const CAPTURE_DIR = path.join(os.tmpdir(), 'claude-terminal', 'captures');
+
+function record(p, entry) {
+  entry.t = Date.now();
+  const size = entry.d ? entry.d.length : 16;
+  p.rec.push(entry);
+  p.recSize += size;
+  while (p.recSize > RECORD_LIMIT && p.rec.length > 1) {
+    const old = p.rec.shift();
+    p.recSize -= old.d ? old.d.length : 16;
+    p.recDropped = true;
+    if (old.size) p.headSize = old.size;
+  }
+}
+
+function saveCapture(p, screen) {
+  fs.mkdirSync(CAPTURE_DIR, { recursive: true });
+  const old = fs.readdirSync(CAPTURE_DIR).filter(f => f.endsWith('.jsonl')).sort();
+  for (const f of old.slice(0, Math.max(0, old.length - 4))) { try { fs.unlinkSync(path.join(CAPTURE_DIR, f)); } catch { } }
+  const file = path.join(CAPTURE_DIR, 'capture-' + new Date().toISOString().replace(/[:.]/g, '-') + '.jsonl');
+  const lines = [JSON.stringify({ pane: p.id, kind: p.kind, started: p.started, truncated: !!p.recDropped, size: p.headSize || null })];
+  for (const e of p.rec) lines.push(JSON.stringify(e));
+  lines.push(JSON.stringify({ t: Date.now(), screen }));
+  fs.writeFileSync(file, lines.join('\n') + '\n');
+  return file;
+}
+
 function flushPane(p) {
   p.timer = null;
   if (!p.out) return;
   const data = p.out;
   p.out = '';
+  record(p, { d: data });
   p.unacked += data.length;
   toRenderer('pty:data', p.id, data);
   if (!p.paused && p.unacked > 4 * 1024 * 1024) { p.paused = true; p.proc.stdout.pause(); }
@@ -372,7 +469,8 @@ function spawnPane(opts) {
   } catch (e) {
     return { ok: false, error: e.message };
   }
-  const p = { id, proc, out: '', timer: null, unacked: 0, paused: false, closed: false, err: '' };
+  const p = { id, kind: opts.kind, proc, out: '', timer: null, unacked: 0, paused: false, closed: false, err: '', rec: [], recSize: 0, started: Date.now() };
+  record(p, { size: [cols, rows] });
   panes.set(id, p);
   const decoder = new StringDecoder('utf8');
   proc.stdout.on('data', chunk => {
@@ -411,10 +509,20 @@ ipcMain.on('pty:write', (_e, id, data) => {
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
   const p = panes.get(String(id));
   if (!p) return;
+  const c = Math.max(2, Math.min(1000, cols | 0));
+  const r = Math.max(1, Math.min(500, rows | 0));
   const b = Buffer.alloc(4);
-  b.writeInt16LE(Math.max(2, Math.min(1000, cols | 0)), 0);
-  b.writeInt16LE(Math.max(1, Math.min(500, rows | 0)), 2);
+  b.writeInt16LE(c, 0);
+  b.writeInt16LE(r, 2);
+  // Output still queued for the renderer was produced at the old size; send it first so the recording keeps the order.
+  if (p.timer) { clearTimeout(p.timer); flushPane(p); }
+  record(p, { size: [c, r] });
   sendFrame(p, 1, b);
+});
+ipcMain.handle('pty:capture', (_e, id, screen) => {
+  const p = panes.get(String(id));
+  if (!p) return null;
+  try { return saveCapture(p, Array.isArray(screen) ? screen.map(String) : []); } catch (e) { console.error('capture', e); return null; }
 });
 ipcMain.on('pty:kill', (_e, id) => killPane(String(id)));
 ipcMain.on('pty:ack', (_e, id, n) => {
@@ -746,6 +854,7 @@ app.whenReady().then(async () => {
   await startServer();
   createWindow();
   try { ensureInstalledShortcut(); } catch (e) { console.error('shortcut', e); }
+  try { repairElectronShortcuts(); } catch (e) { console.error('electron shortcut', e); }
   try { ensureLauncher(); } catch (e) { console.error('launcher', e); }
   scheduleUpdates();
   const dir = openFolderArg(process.argv);

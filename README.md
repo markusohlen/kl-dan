@@ -25,7 +25,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 
 ## What it does differently
 
-- **Rendering that holds up.** Claude runs in its flicker-free full-screen renderer (`CLAUDE_CODE_NO_FLICKER=1`), and the terminal implements everything that renderer uses: alternate screen, SGR mouse, synchronized output, bracketed paste, truecolor. Box-drawing and block characters are drawn as shapes, so borders and the logo line up at any font size. If a screen ever looks wrong, **Ctrl+Shift+L** repaints it, which replaces "resize the window to fix it".
+- **Rendering that holds up.** Claude runs in its flicker-free full-screen renderer (`CLAUDE_CODE_NO_FLICKER=1`), and the terminal implements everything that renderer uses: alternate screen, SGR mouse, synchronized output, bracketed paste, truecolor. Box-drawing and block characters are drawn as shapes, so borders and the logo line up at any font size. If a screen ever looks wrong, **Ctrl+Shift+L** repaints it, which replaces "resize the window to fix it". It also saves the pane's recent output and screen to `%TEMP%\claude-terminal\captures` (the last five are kept), so the garbling can be replayed and fixed: `node test/replay-capture.js <file>`.
 - **Knows what Claude is doing.** Claude panes start with hooks that report back to the terminal. The tab dot turns blue while Claude works, amber when it needs you (permission prompt), and green when it has finished. When the window or tab isn't in view you get a Windows notification; clicking it takes you to that pane.
 - **Tabs survive restarts.** Tabs, splits and folders are restored, and each Claude pane resumes its conversation.
 - **Projects first.** **Ctrl+Shift+T** opens a picker listing your parent folders (such as `C:\Dev`) and the projects inside them: Enter starts Claude, Shift+Enter continues the last conversation, Ctrl+Enter opens a shell.
@@ -44,7 +44,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 | Ctrl+C / Ctrl+V | Copy selection (otherwise interrupt) / paste |
 | Shift+drag | Select text while Claude has the mouse |
 | Ctrl+Shift+F | Find |
-| Ctrl+Shift+L | Repaint |
+| Ctrl+Shift+L | Repaint (and save a capture of the pane for diagnosis) |
 | Ctrl+Shift+R | Restart pane (Claude resumes its conversation) |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Font size |
 | Shift+Enter | New line in Claude's prompt |

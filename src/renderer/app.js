@@ -233,8 +233,14 @@
     if (file) pane.view.pastePaths([file]);
   }
 
-  function repaint(pane) {
+  // A repaint is asked for when the screen looks wrong, so the pane's recent output and screen are saved first for diagnosis.
+  async function repaint(pane) {
     pane.view.schedule(true);
+    if (!pane.alive) return;
+    const vt = pane.view.vt;
+    const screen = [];
+    for (let y = 0; y < vt.rows; y++) screen.push(vt.rowText(vt.row(y), 0, vt.cols));
+    try { await api.capture(pane.ptyId, screen); } catch { }
     if (!pane.alive) return;
     const { cols, rows } = pane.view;
     api.resize(pane.ptyId, Math.max(2, cols - 1), rows);
