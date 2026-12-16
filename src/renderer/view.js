@@ -1,6 +1,7 @@
 (function () {
   'use strict';
   const { VTerm, F, COLOR_PALETTE, COLOR_RGB, encodeKey, encodeMouse, encodePaste } = window.VT;
+  const { PromptSelection } = window.Prompt;
 
   // [up, right, down, left] for U+2500..U+257F: 0 none, 1 light, 2 heavy, 3 double; 'R' rounded, 'X' diagonal.
   const BOX = ('0101 0202 1010 2020 0101 0202 1010 2020 0101 0202 1010 2020 0110 0210 0120 0220 ' +
@@ -121,6 +122,8 @@
         onEvent: (k, v) => this.onVtEvent(k, v),
       });
 
+      this.promptSel = new PromptSelection({ vt: this.vt, send: s => opts.onInput(s, false), changed: () => this.schedule() });
+
       this.measure();
       this.bind();
     }
@@ -188,6 +191,7 @@
 
     write(data) {
       this.vt.write(data);
+      this.promptSel.noteOutput();
       if (this.search) this.search.stale = true;
       this.schedule();
     }
@@ -243,13 +247,14 @@
       if (this.search && this.search.stale) this.refreshSearch(false);
       const top = vt.viewTop;
       const sel = this.normSel();
+      const promptSpans = sel ? null : this.promptSel.spans();
       const cursor = this.cursorInfo();
       for (let y = 0; y < vt.rows; y++) {
         const idx = top + y;
         const row = vt.buf.lines[idx];
         if (!row) continue;
         const abs = vt.indexToAbs(idx);
-        const selSpan = sel ? this.selSpan(sel, abs) : null;
+        const selSpan = sel ? this.selSpan(sel, abs) : (promptSpans && promptSpans.get(y)) || null;
         const cur = cursor && cursor.y === y ? cursor : null;
         const link = this.hover ? this.hover.spans.find(s => s.abs === abs) : null;
         const hits = this.search ? this.search.byLine.get(abs) : null;
@@ -773,20 +778,56 @@
 
     userInput(data) {
       if (this.dead) return;
+      if (this.promptSel.busy) { this.promptSel.queue.push(() => this.userInput(data)); return; }
       if (this.sel) this.clearSelection();
+      this.promptSel.clear();
+      this.claudeSelects = false;
       if (this.vt.scrollOffset) this.scrollTo(0);
+      this.promptSel.noteInput();
       this.opts.onInput(data, false);
+    }
+
+    // Like userInput, but replaces the text selected in Claude's prompt.
+    insert(data) {
+      const ps = this.promptSel;
+      if (ps.sel) ps.waitForFrame(true);
+      if (ps.busy) { ps.queue.push(() => this.insert(data)); return; }
+      if (!this.dead && ps.active) ps.run(async () => { await ps.remove(); ps.send(data); });
+      else this.userInput(data);
+    }
+
+    // Keys that select text in Claude's prompt or act on that selection. Returns true when the key was used.
+    promptKey(e, ctrl, alt, shift) {
+      const ps = this.promptSel;
+      if (alt) return false;
+      // After a mouse selection in the conversation, Claude extends that selection with the same keys.
+      if (shift && !this.claudeSelects && ps.move(e.key, ctrl)) { this.clearSelection(); return true; }
+      if (ctrl && !shift && isLetter(e, 'A')) {
+        if (ps.selectAll()) { this.clearSelection(); return true; }
+        const p = ps.prompt();
+        if (p) this.selectAll();
+        return !!p;
+      }
+      if (!ps.active) return false;
+      const copy = async () => { const text = await ps.text(); if (text) this.opts.api.clipWrite(text); return !!text; };
+      if (ctrl && isLetter(e, 'C')) ps.run(async () => { if (await copy()) ps.clear(); });
+      else if (ctrl && !shift && isLetter(e, 'X')) ps.run(async () => { if (await copy()) await ps.remove(); });
+      else if (e.key === 'Backspace' || e.key === 'Delete') ps.run(() => ps.remove());
+      else if (e.key === 'Escape') ps.clear();
+      else if (e.key === 'Enter' && shift && !ctrl) this.insert('\x1b\r');
+      else return false;
+      return true;
     }
 
     async paste() {
       const clip = await this.opts.api.clipRead();
-      if (clip.text) { this.userInput(encodePaste(clip.text, this.vt.modes)); return; }
+      if (clip.text) { this.insert(encodePaste(clip.text, this.vt.modes)); return; }
       if (clip.hasImage) this.opts.onImagePaste(this);
     }
 
     pastePaths(paths) {
       const text = paths.map(p => (/\s/.test(p) ? '"' + p + '"' : p)).join(' ');
-      if (text) this.userInput(encodePaste(text, this.vt.modes));
+      if (text) this.insert(encodePaste(text, this.vt.modes));
     }
 
     sendMouse(kind, button, e) {
@@ -807,15 +848,16 @@
         this.composing = false;
         const v = ta.value;
         ta.value = '';
-        if (v) this.userInput(v);
+        if (v) this.insert(v);
       });
       ta.addEventListener('input', e => {
         if (this.composing || e.isComposing) return;
         const v = ta.value;
         ta.value = '';
-        if (v) this.userInput(v.replace(/\n/g, '\r'));
+        if (v) this.insert(v.replace(/\n/g, '\r'));
       });
-      ta.addEventListener('paste', e => e.preventDefault());
+      // Ctrl+V is handled as a key, so this is a paste that Windows delivered directly.
+      ta.addEventListener('paste', e => { e.preventDefault(); this.paste(); });
       ta.addEventListener('focus', () => {
         this.focused = true;
         if (this.vt.modes.focus) this.opts.onInput('\x1b[I', true);
@@ -874,7 +916,7 @@
         for (const f of e.dataTransfer.files) { const p = this.opts.api.pathForFile(f); if (p) paths.push(p); }
         if (paths.length) { this.pastePaths(paths); this.focus(); return; }
         const text = e.dataTransfer.getData('text/plain');
-        if (text) { this.userInput(encodePaste(text, this.vt.modes)); this.focus(); }
+        if (text) { this.insert(encodePaste(text, this.vt.modes)); this.focus(); }
       });
     }
 
@@ -884,8 +926,15 @@
       const altGraph = e.getModifierState && e.getModifierState('AltGraph');
       const ctrl = e.ctrlKey && !altGraph, alt = e.altKey && !altGraph, shift = e.shiftKey;
       if (this.dead) { e.preventDefault(); this.opts.onDeadKey(e, this); return; }
-      if (ctrl && !alt && e.code === 'KeyC' && (shift || this.hasSelection())) { e.preventDefault(); this.copySelection(); return; }
-      if ((ctrl && !alt && e.code === 'KeyV') || (shift && !ctrl && !alt && e.key === 'Insert')) { e.preventDefault(); this.paste(); return; }
+      const seq = encodeKey({ key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift, meta: e.metaKey, altGraph }, this.vt.modes);
+      if (shift || ctrl || this.promptSel.sel) this.promptSel.waitForFrame(!(shift && /^(Arrow|Home$|End$)/.test(e.key)));
+      if (this.promptSel.busy) {
+        if (seq != null || ctrl) { e.preventDefault(); this.promptSel.queue.push(() => this.onKeyDown(e)); }
+        return;
+      }
+      if (this.promptKey(e, ctrl, alt, shift)) { e.preventDefault(); return; }
+      if (ctrl && !alt && isLetter(e, 'C') && (shift || this.hasSelection())) { e.preventDefault(); this.copySelection(); return; }
+      if ((ctrl && !alt && isLetter(e, 'V')) || (shift && !ctrl && !alt && e.key === 'Insert')) { e.preventDefault(); this.paste(); return; }
       if (shift && !ctrl && !alt && !this.vt.isAlt && (e.key === 'PageUp' || e.key === 'PageDown')) {
         e.preventDefault();
         this.scrollBy(e.key === 'PageUp' ? this.vt.rows - 1 : -(this.vt.rows - 1));
@@ -901,13 +950,14 @@
         this.scrollBy(e.key === 'ArrowUp' ? 1 : -1);
         return;
       }
-      const seq = encodeKey({ key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift, meta: e.metaKey, altGraph }, this.vt.modes);
       if (seq != null) { e.preventDefault(); this.userInput(seq); return; }
       if (ctrl && !alt && e.key.length === 1) e.preventDefault();
     }
 
     onMouseDown(e) {
       const ta = this.ta;
+      this.promptSel.clear();
+      this.claudeSelects = this.mouseReporting(e) && e.button === 0 && e.detail > 1;
       setTimeout(() => { if (document.activeElement !== ta && !(this.searchBar && this.searchBar.contains(document.activeElement))) this.focus(); }, 0);
       this.focus();
       if (e.button === 0 && e.ctrlKey && this.hover) {
@@ -920,7 +970,11 @@
         const button = e.button === 1 ? 1 : e.button === 2 ? 2 : 0;
         this.mouseDown = button;
         this.lastMouseCell = this.sendMouse('down', button, e);
-        const move = ev => { if (this.vt.modes.mouse >= 1002) this.reportMotion(ev, button); };
+        const move = ev => {
+          if (this.vt.modes.mouse < 1002) return;
+          if (button === 0) this.claudeSelects = true;
+          this.reportMotion(ev, button);
+        };
         const up = ev => {
           window.removeEventListener('mousemove', move);
           window.removeEventListener('mouseup', up);
@@ -1047,6 +1101,11 @@
       if (this.raf) cancelAnimationFrame(this.raf);
       this.el.remove();
     }
+  }
+
+  // Windows' clipboard history (Win+V) pastes with a Ctrl+V that has no physical key, so e.code is empty.
+  function isLetter(e, letter) {
+    return e.code ? e.code === 'Key' + letter : e.key.toUpperCase() === letter;
   }
 
   function parseCwd(v) {

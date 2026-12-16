@@ -42,6 +42,10 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 | Ctrl+Tab, Ctrl+1…9 | Switch tabs |
 | Ctrl+Alt+← / → | Move between panes |
 | Ctrl+C / Ctrl+V | Copy selection (otherwise interrupt) / paste |
+| Win+V | Paste from the Windows clipboard history |
+| Shift+arrows, Shift+Home / End | Select text you are typing; add Ctrl for whole words, or to the start / end |
+| Ctrl+A | Select everything you have typed; with an empty Claude prompt, the whole screen |
+| Ctrl+X | Cut the selected text in Claude's prompt |
 | Shift+drag | Select text while Claude has the mouse |
 | Ctrl+Shift+F | Find |
 | Ctrl+Shift+L | Repaint |
@@ -84,6 +88,7 @@ Your personal configuration lives in `%APPDATA%\Claude Terminal\settings.json`; 
 - `host/ConptyHost.cs` → `bin/ctermhost.exe` (rebuilt automatically when the source changes). It runs each pane inside a Windows pseudo console (ConPTY) and relays it over stdio. In `hook` mode it forwards Claude Code hook events to the app over a local, token-protected HTTP port.
 - `src/main.js`: the Electron main process (panes, hook server, notifications, state).
 - `src/renderer/vt.js`: the terminal emulator (VT parser and screen model).
+- `src/renderer/prompt.js`: keyboard selection in Claude's prompt, which has none of its own. Shells select text themselves; the terminal only passes them the keys.
 - `src/renderer/view.js`: canvas rendering, input, selection, links and search; `app.js` holds tabs, splits and the project picker.
 
 The hooks are passed with `claude --settings`, so your own Claude settings and hooks are not changed.
@@ -94,4 +99,4 @@ The hooks are passed with `claude --settings`, so your own Claude settings and h
 npm test
 ```
 
-`test/vt.test.js` covers the emulator, including a replay of a real Claude Code session; `test/host.test.js` covers the ConPTY host. For UI testing, start the app with `CLAUDE_TERM_DEBUG=1` and drive it with `test/drive.js`.
+`test/vt.test.js` covers the emulator, including a replay of a real Claude Code session; `test/prompt.test.js` covers selecting in Claude's prompt; `test/host.test.js` covers the ConPTY host. For UI testing, start the app with `CLAUDE_TERM_DEBUG=1` and drive it with `test/drive.js`.
