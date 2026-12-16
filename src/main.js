@@ -10,6 +10,7 @@ const { spawn, execFile, execFileSync } = require('child_process');
 const { StringDecoder } = require('string_decoder');
 const { buildIcons } = require('./icon');
 const { LAUNCHER_SRC, cscPath, launcherCscArgs } = require('./launcher-build');
+const { listTools, toolCommand, createTool } = require('./tools');
 
 const ROOT = path.join(__dirname, '..');
 const HOST_SRC = path.join(ROOT, 'host', 'ConptyHost.cs');
@@ -50,6 +51,8 @@ const STATE_FILE = path.join(USER, 'state.json');
 const HOOKS_FILE = path.join(USER, 'claude-hooks.json');
 const UPDATE_FILE = path.join(USER, 'update.json');
 const CLIP_DIR = path.join(os.tmpdir(), 'claude-terminal');
+const SHARED_TOOLS = path.join(ROOT, 'tools');
+const MY_TOOLS = path.join(USER, 'tools');
 
 function detectProjectRoots() {
   const home = os.homedir();
@@ -455,6 +458,12 @@ function spawnPane(opts) {
     else if (opts.continue) args.push('--continue');
     for (const a of settings.claudeArgs || []) args.push(String(a));
     cmd = commandLine(claudePath, args);
+  } else if (opts.kind === 'tool') {
+    const tool = allTools().find(t => t.id === opts.tool);
+    if (!tool) return { ok: false, error: 'This tool no longer exists.' };
+    if (tool.error) return { ok: false, error: tool.error };
+    const { exe, args } = toolCommand(tool, opts.toolValues);
+    cmd = commandLine(exe, args);
   } else {
     cmd = shellCommand;
   }
@@ -683,6 +692,19 @@ ipcMain.handle('settings:setProjectRoots', (_e, roots) => {
   settings.projectRoots = clean;
   return { roots: clean };
 });
+function allTools() {
+  return listTools([{ source: 'mine', dir: MY_TOOLS }, { source: 'shared', dir: SHARED_TOOLS }]);
+}
+
+ipcMain.handle('tools:list', () => {
+  fs.mkdirSync(MY_TOOLS, { recursive: true });
+  // The installed copy is a clone that updates itself, so its shared tools are edited in a development checkout instead.
+  const tools = allTools().map(t => Object.assign(t, { editable: t.source === 'mine' || !LAUNCHER }));
+  return { folder: MY_TOOLS, tools };
+});
+ipcMain.handle('tools:create', (_e, name) => {
+  try { return { dir: createTool(MY_TOOLS, name) }; } catch (e) { return { error: e.message }; }
+});
 ipcMain.handle('dialog:pickFolder', async (_e, start) => {
   const r = await dialog.showOpenDialog(win, { properties: ['openDirectory'], defaultPath: start || undefined });
   return r.canceled ? null : r.filePaths[0];
@@ -804,7 +826,7 @@ function createWindow() {
         defaultId: 1,
         cancelId: 1,
         title: 'Claude Terminal',
-        message: busyCount === 1 ? 'Claude is still working in 1 pane.' : 'Claude is still working in ' + busyCount + ' panes.',
+        message: busyCount === 1 ? '1 pane is still working.' : busyCount + ' panes are still working.',
         detail: 'Quitting stops them. Claude panes reopen with their conversation next time.',
       });
       if (choice !== 0) { e.preventDefault(); relaunchForUpdate = false; return; }

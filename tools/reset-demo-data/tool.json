@@ -1,0 +1,15 @@
+{
+  "name": "Reset Tenstar demo data",
+  "description": "Fresh local Tenstar Server database",
+  "run": "run.ps1",
+  "warning": "All data in the local Tenstar Server database is lost. The old data folder (Postgres-v17) is renamed, not deleted.",
+  "options": [
+    {
+      "name": "Install",
+      "type": "checkbox",
+      "label": "Reinstall Simulator Server afterwards",
+      "description": "Creates the fresh database. Installs TENSERV only, in the latest version on its channel.",
+      "default": true
+    }
+  ]
+}

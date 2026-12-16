@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld('ct', {
   setBusy: n => ipcRenderer.send('state:busy', n),
   listProjects: () => ipcRenderer.invoke('projects:list'),
   setProjectRoots: roots => ipcRenderer.invoke('settings:setProjectRoots', roots),
+  listTools: () => ipcRenderer.invoke('tools:list'),
+  createTool: name => ipcRenderer.invoke('tools:create', name),
   pickFolder: start => ipcRenderer.invoke('dialog:pickFolder', start),
   stat: p => ipcRenderer.invoke('fs:stat', p),
   openFile: target => ipcRenderer.send('open:file', target),

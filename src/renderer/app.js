@@ -51,6 +51,7 @@
     const pane = {
       id: uid(),
       kind: opts.kind,
+      tool: opts.tool || null,
       cwd: opts.cwd,
       sessionId: opts.sessionId || null,
       resumable: !!opts.sessionId,
@@ -107,6 +108,8 @@
     const res = await api.spawn({
       id: pane.ptyId,
       kind: pane.kind,
+      tool: pane.tool && pane.tool.id,
+      toolValues: pane.tool && pane.tool.values,
       cwd: pane.cwd,
       cols: pane.view.cols,
       rows: pane.view.rows,
@@ -116,7 +119,7 @@
     if (!res.ok) {
       byPty.delete(pane.ptyId);
       pane.alive = false;
-      pane.view.notice('Could not start: ' + res.error + '\nPress Enter to try again, or Esc to close this pane.');
+      pane.view.notice('Could not start: ' + res.error + '\nPress ' + (pane.kind === 'tool' ? 'R' : 'Enter') + ' to try again, or Esc to close this pane.');
       pane.view.setDead(true);
       setStatus(pane, 'exited');
       return;
@@ -130,7 +133,7 @@
     pane.lastOutput = Date.now();
     pane.startedWith = how;
     pane.startedAt = Date.now();
-    setStatus(pane, 'idle');
+    setStatus(pane, pane.kind === 'tool' ? 'working' : 'idle');
     // The pane may have been resized while the process was starting.
     api.resize(pane.ptyId, pane.view.cols, pane.view.rows);
   }
@@ -140,9 +143,23 @@
     else if (pane.status === 'done') setStatus(pane, 'idle');
   }
 
+  async function restartPane(pane) {
+    if (pane.kind === 'tool') {
+      const tool = (await api.listTools()).tools.find(t => t.id === pane.tool.id);
+      if (tool && !tool.error) {
+        askTool(tool, pane.tool.values, values => { pane.tool.values = values; startPane(pane); });
+        return;
+      }
+    }
+    startPane(pane, pane.kind === 'claude' && pane.sessionId && pane.resumable ? { resume: pane.sessionId } : null);
+  }
+
   function onDeadKey(pane, e) {
+    const r = e.key === 'r' || e.key === 'R';
+    // A stray Enter must not run a finished tool again.
+    if (pane.kind === 'tool') { if (r) restartPane(pane); else if (e.key === 'Escape') closePane(pane, true); return; }
     if (e.key === 'Enter') startPane(pane);
-    else if ((e.key === 'r' || e.key === 'R') && pane.kind === 'claude' && pane.sessionId && pane.resumable) startPane(pane, { resume: pane.sessionId });
+    else if (r && pane.kind === 'claude' && pane.sessionId && pane.resumable) startPane(pane, { resume: pane.sessionId });
     else if (e.key === 'Escape') closePane(pane, true);
   }
 
@@ -190,6 +207,8 @@
     renderTabs();
     updateWindowTitle();
   }
+
+  function paneName(pane) { return pane.tool ? pane.tool.name : baseName(pane.cwd); }
 
   function cleanTitle(t) { return t.replace(/^[^\p{L}\p{N}]+\s*/u, '').trim() || t; }
 
@@ -347,13 +366,13 @@
       const el = document.createElement('div');
       el.className = 'tab' + (tab === activeTab ? ' active' : '');
       el.setAttribute('role', 'tab');
-      const tips = tab.panes.map(p => (p.kind === 'claude' ? 'Claude' : 'Shell') + ' — ' + p.cwd + (p.title ? '\n' + p.title : '')).join('\n\n');
+      const tips = tab.panes.map(p => (p.kind === 'claude' ? 'Claude' : p.tool ? p.tool.name : 'Shell') + ' — ' + p.cwd + (p.title ? '\n' + p.title : '')).join('\n\n');
       el.title = tips + (i < 9 ? '\n\nCtrl+' + (i + 1) : '');
-      const claude = main.kind === 'claude';
+      const icon = { claude: '✻', tool: '⚒' }[main.kind] || '›';
       el.innerHTML =
         '<span class="dot ' + tabStatus(tab) + '"></span>' +
-        '<span class="kind ' + (claude ? 'claude' : 'shell') + '">' + (claude ? '✻' : '›') + '</span>' +
-        '<span class="label">' + esc(baseName(main.cwd)) + '</span>' +
+        '<span class="kind ' + main.kind + '">' + icon + '</span>' +
+        '<span class="label">' + esc(paneName(main)) + '</span>' +
         (tab.panes.length > 1 ? '<span class="count">' + tab.panes.length + '</span>' : '') +
         '<span class="close" title="Close tab (Ctrl+Shift+W closes a pane)">✕</span>';
       el.addEventListener('mousedown', e => {
@@ -371,7 +390,7 @@
 
   function updateWindowTitle() {
     const waiting = tabs.reduce((n, t) => n + t.panes.filter(p => p.status === 'waiting').length, 0);
-    const name = activeTab ? baseName((activeTab.activePane || activeTab.panes[0]).cwd) + ' — Claude Terminal' : 'Claude Terminal';
+    const name = activeTab ? paneName(activeTab.activePane || activeTab.panes[0]) + ' — Claude Terminal' : 'Claude Terminal';
     api.setTitle((waiting ? '(' + waiting + ' waiting) ' : '') + name);
   }
 
@@ -381,6 +400,13 @@
     activateTab(tab);
     startPane(tab.panes[0], how);
     saveState();
+  }
+
+  function runTool(tool, values) {
+    const from = activeTab && activeTab.activePane;
+    const tab = createTab([{ kind: 'tool', tool: { id: tool.id, name: tool.name, values }, cwd: from ? from.cwd : init.home }], null, 0);
+    activateTab(tab);
+    startPane(tab.panes[0]);
   }
 
   function splitPane(kind) {
@@ -408,7 +434,7 @@
   function closePane(pane, force) {
     const tab = pane.tab;
     if (!tab) return;
-    if (!force && pane.alive && pane.status === 'working' && !confirm('Claude is still working in this pane. Close it?')) return;
+    if (!force && pane.alive && pane.status === 'working' && !confirm((pane.tool ? pane.tool.name : 'Claude') + ' is still working in this pane. Close it?')) return;
     if (pane.ptyId) { byPty.delete(pane.ptyId); if (pane.alive) api.kill(pane.ptyId); }
     pane.alive = false;
     pane.observer.disconnect();
@@ -426,8 +452,8 @@
   }
 
   function closeTab(tab) {
-    const working = tab.panes.filter(p => p.alive && p.status === 'working').length;
-    if (working && !confirm('Claude is still working in this tab. Close it?')) return;
+    const working = tab.panes.find(p => p.alive && p.status === 'working');
+    if (working && !confirm((working.tool ? working.tool.name : 'Claude') + ' is still working in this tab. Close it?')) return;
     for (const p of tab.panes.slice()) {
       if (p.ptyId) { byPty.delete(p.ptyId); if (p.alive) api.kill(p.ptyId); }
       p.alive = false;
@@ -466,15 +492,17 @@
   function saveState() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
+      // Saved panes start again at the next launch, which must never run a tool by itself.
+      const keep = tabs.map(t => ({ t, panes: t.panes.filter(p => p.kind !== 'tool') })).filter(k => k.panes.length);
       api.saveState({
         version: 1,
         fontSize,
         mru,
-        activeTab: tabs.indexOf(activeTab),
-        tabs: tabs.map(t => ({
-          panes: t.panes.map(p => ({ kind: p.kind, cwd: p.cwd, sessionId: p.resumable ? p.sessionId : null })),
-          sizes: t.sizes,
-          active: t.panes.indexOf(t.activePane),
+        activeTab: keep.findIndex(k => k.t === activeTab),
+        tabs: keep.map(({ t, panes }) => ({
+          panes: panes.map(p => ({ kind: p.kind, cwd: p.cwd, sessionId: p.resumable ? p.sessionId : null })),
+          sizes: panes.map(p => t.sizes[t.panes.indexOf(p)]),
+          active: panes.indexOf(t.activePane),
         })),
       });
     }, 150);
@@ -491,6 +519,8 @@
   }
 
   $overlay.addEventListener('mousedown', e => { if (e.target === $overlay) closeDialog(); });
+
+  const LIST_STEPS = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 };
 
   async function showNewTab() {
     if (dialog) closeDialog();
@@ -593,10 +623,8 @@
     };
     input.addEventListener('input', () => { sel = 0; build(); });
     input.addEventListener('keydown', e => {
-      if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 1); mark(); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); mark(); }
-      else if (e.key === 'PageDown') { e.preventDefault(); sel = Math.min(items.length - 1, sel + 8); mark(); }
-      else if (e.key === 'PageUp') { e.preventDefault(); sel = Math.max(0, sel - 8); mark(); }
+      const step = LIST_STEPS[e.key];
+      if (step) { e.preventDefault(); sel = Math.max(0, Math.min(items.length - 1, sel + step)); mark(); }
       else if (e.key === 'Enter') {
         e.preventDefault();
         const it = items[sel];
@@ -622,6 +650,139 @@
     input.focus();
   }
 
+  // Shows the tool's options and warning as a form, then calls run with the chosen values. A tool with neither runs at once.
+  function askTool(tool, values, run) {
+    if (!tool.options.length && !tool.warning) { run({}); return; }
+    if (dialog) closeDialog();
+    dialog = { kind: 'tool' };
+    const field = (o, i) => {
+      const value = values && values[o.name] !== undefined ? values[o.name] : o.default;
+      const id = 'tool-option-' + i;
+      const label = '<label for="' + id + '">' + esc(o.label) + '</label>';
+      const help = o.description ? '<div class="about">' + esc(o.description) + '</div>' : '';
+      if (o.type === 'checkbox') return '<div class="field check"><input type="checkbox" id="' + id + '"' + (value ? ' checked' : '') + '><div>' + label + help + '</div></div>';
+      const input = o.type === 'choice'
+        ? '<select id="' + id + '">' + o.choices.map(c => '<option' + (c === value ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>'
+        : '<input type="text" id="' + id + '" spellcheck="false" value="' + esc(value) + '">';
+      return '<div class="field">' + label + input + help + '</div>';
+    };
+    $overlay.hidden = false;
+    $overlay.innerHTML =
+      '<form class="modal tool-form" role="dialog" aria-label="' + esc(tool.name) + '">' +
+      '<h2>' + esc(tool.name) + '</h2>' +
+      (tool.description ? '<div class="about intro">' + esc(tool.description) + '</div>' : '') +
+      (tool.warning ? '<div class="warn">' + esc(tool.warning) + '</div>' : '') +
+      (tool.options.length ? '<div class="fields">' + tool.options.map(field).join('') + '</div>' : '') +
+      '<div class="footer"><span class="hints">' + (tool.options.length ? '<kbd>Space</kbd> select &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> move &nbsp; <kbd>Enter</kbd> run' : '') + '</span><button type="button" class="cancel">Cancel</button><button class="primary">Run</button></div></form>';
+    const form = $overlay.querySelector('form');
+    form.addEventListener('submit', e => {
+      e.preventDefault();
+      const chosen = {};
+      tool.options.forEach((o, i) => {
+        const el = document.getElementById('tool-option-' + i);
+        chosen[o.name] = o.type === 'checkbox' ? el.checked : el.value;
+      });
+      closeDialog();
+      run(chosen);
+    });
+    const cancel = form.querySelector('.cancel');
+    const runButton = form.querySelector('.primary');
+    cancel.addEventListener('click', closeDialog);
+    const stops = [...form.querySelectorAll('.fields input, .fields select'), runButton];
+    form.addEventListener('keydown', e => {
+      const at = stops.indexOf(e.target);
+      if (e.key === 'Enter' && (e.repeat || (tool.warning && at >= 0 && e.target !== runButton))) {
+        // With a warning, Enter only moves on to Run, so a double Enter after picking the tool does not start it.
+        e.preventDefault();
+        if (!e.repeat) runButton.focus();
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && at >= 0 && e.target.tagName !== 'SELECT') {
+        e.preventDefault();
+        const next = stops[at + (e.key === 'ArrowDown' ? 1 : -1)];
+        if (next) next.focus();
+      }
+    });
+    (tool.options.length ? stops[0] : cancel).focus();
+  }
+
+  async function showTools() {
+    if (dialog) closeDialog();
+    const own = dialog = { kind: 'tools' };
+    const { folder, tools } = await api.listTools();
+    if (dialog !== own) return;
+    $overlay.hidden = false;
+    $overlay.innerHTML =
+      '<div class="modal" role="dialog" aria-label="Tools">' +
+      '<h2>Tools</h2>' +
+      '<input class="search" placeholder="Search tools, or type a name to create one…" spellcheck="false">' +
+      '<div class="list"></div>' +
+      '<div class="footer"><span class="hints"><kbd>Enter</kbd> run in a new tab</span>' +
+      '<button class="folder" title="' + esc(folder) + '">Open my tools folder</button></div></div>';
+    const input = $overlay.querySelector('.search');
+    const list = $overlay.querySelector('.list');
+    let items = [];
+    let sel = 0;
+
+    const mark = () => {
+      const rows = list.querySelectorAll('.item');
+      rows.forEach((el, i) => el.classList.toggle('sel', i === sel));
+      if (rows[sel]) rows[sel].scrollIntoView({ block: 'nearest' });
+    };
+    const edit = dir => {
+      closeDialog();
+      openTab(init.claudeFound ? 'claude' : 'shell', dir);
+    };
+    const choose = async it => {
+      if (it.create) {
+        const res = await api.createTool(it.create);
+        if (dialog !== own) return;
+        if (res.error) it.row.querySelector('.path').textContent = res.error;
+        else edit(res.dir);
+      } else if (!it.error) {
+        closeDialog();
+        askTool(it, null, values => runTool(it, values));
+      }
+    };
+    const build = () => {
+      const name = input.value.trim();
+      const q = name.toLowerCase();
+      const match = t => !q || fuzzy(q, t.name.toLowerCase()) || t.description.toLowerCase().includes(q);
+      const groups = [
+        ['My tools', tools.filter(t => t.source === 'mine' && match(t))],
+        ['Shared tools', tools.filter(t => t.source === 'shared' && match(t))],
+        ['New', name ? [{ create: name, name: 'Create “' + name + '”', description: 'Adds it to my tools and opens ' + (init.claudeFound ? 'Claude' : 'a shell') + ' there to write it' }] : []],
+      ];
+      items = [];
+      list.textContent = '';
+      for (const [label, group] of groups) {
+        if (group.length) list.insertAdjacentHTML('beforeend', '<div class="section">' + label + '</div>');
+        for (const it of group) {
+          const i = items.push(it) - 1;
+          it.row = document.createElement('div');
+          it.row.className = 'item';
+          it.row.title = it.dir || '';
+          it.row.innerHTML = '<span class="name">' + esc(it.name) + '</span>' +
+            '<span class="path' + (it.error ? ' error' : '') + '">' + esc(it.error || it.description) + '</span>' +
+            '<span class="actions">' + (it.create || it.error ? '' : '<button class="primary">Run</button>') +
+            (it.editable ? '<button data-a="edit">Edit</button>' : '') + '</span>';
+          it.row.addEventListener('mousemove', () => { if (sel !== i) { sel = i; mark(); } });
+          it.row.addEventListener('click', e => { if (e.target.dataset.a === 'edit') edit(it.dir); else choose(it); });
+          list.appendChild(it.row);
+        }
+      }
+      if (!items.length) list.innerHTML = '<div class="empty-list">No tools yet. Type a name to create one.</div>';
+      mark();
+    };
+    input.addEventListener('input', () => { sel = 0; build(); });
+    input.addEventListener('keydown', e => {
+      const step = LIST_STEPS[e.key];
+      if (step) { e.preventDefault(); sel = Math.max(0, Math.min(items.length - 1, sel + step)); mark(); }
+      else if (e.key === 'Enter') { e.preventDefault(); if (items[sel]) choose(items[sel]); }
+    });
+    $overlay.querySelector('.folder').addEventListener('click', () => api.openFile({ path: folder }));
+    build();
+    input.focus();
+  }
+
   function fuzzy(q, s) {
     let i = 0;
     for (const c of s) if (c === q[i]) i++;
@@ -636,6 +797,7 @@
       ['Ctrl+Shift+T', 'Open a project in a new tab'],
       ['Ctrl+Shift+E', 'Split: new Claude pane in this folder'],
       ['Ctrl+Shift+D', 'Split: new shell pane in this folder'],
+      ['Ctrl+Shift+P', 'Run or create a tool'],
       ['Ctrl+Shift+W', 'Close pane'],
       ['Ctrl+Tab / Ctrl+Shift+Tab', 'Next / previous tab'],
       ['Ctrl+1 … Ctrl+9', 'Go to tab (9 = last)'],
@@ -689,12 +851,13 @@
     const pane = activeTab && activeTab.activePane;
     let handled = true;
     if (ctrl && shift && !alt && e.code === 'KeyT') showNewTab();
+    else if (ctrl && shift && !alt && e.code === 'KeyP') showTools();
     else if (ctrl && shift && !alt && e.code === 'KeyW') { if (pane) closePane(pane); }
     else if (ctrl && shift && !alt && e.code === 'KeyD') splitPane('shell');
     else if (ctrl && shift && !alt && e.code === 'KeyE') splitPane('claude');
     else if (ctrl && shift && !alt && e.code === 'KeyF') { if (pane) pane.view.openSearch(); }
     else if (ctrl && shift && !alt && e.code === 'KeyL') { if (pane) repaint(pane); }
-    else if (ctrl && shift && !alt && e.code === 'KeyR') { if (pane) startPane(pane, pane.kind === 'claude' && pane.sessionId && pane.resumable ? { resume: pane.sessionId } : null); }
+    else if (ctrl && shift && !alt && e.code === 'KeyR') { if (pane) restartPane(pane); }
     else if (ctrl && !alt && e.key === 'Tab') {
       if (tabs.length > 1) activateTab(tabs[(tabs.indexOf(activeTab) + (shift ? -1 : 1) + tabs.length) % tabs.length]);
     }
@@ -733,6 +896,7 @@
   api.on('update', showUpdate);
 
   document.getElementById('add-tab').addEventListener('click', showNewTab);
+  document.getElementById('tools-btn').addEventListener('click', showTools);
   document.getElementById('help-btn').addEventListener('click', showHelp);
   document.getElementById('settings-btn').addEventListener('click', () => api.openSettings());
   $empty.addEventListener('click', showNewTab);
@@ -761,13 +925,17 @@
       startPane(pane);
       return;
     }
-    const hints = ['Enter: start again'];
+    const hints = [pane.kind === 'tool' ? 'R: run again' : 'Enter: start again'];
     if (pane.kind === 'claude' && pane.sessionId && pane.resumable) hints.push('R: resume the conversation');
     hints.push('Esc: close pane');
     const why = err || '[Process exited with code ' + code + ']';
     pane.view.notice(why + '\n' + hints.join(' · '));
     pane.view.setDead(true);
     setStatus(pane, 'exited');
+    if (pane.kind === 'tool' && !isSeen(pane)) {
+      toast(pane, pane.tool.name + (code === 0 ? ' finished' : ' failed'), code === 0 ? '' : err || 'Exit code ' + code);
+      api.attention(true);
+    }
   });
 
   api.on('hook', (ptyId, payload) => {
@@ -799,13 +967,13 @@
   setInterval(() => {
     const now = Date.now();
     for (const t of tabs) for (const p of t.panes) {
-      if (p.alive && p.status === 'working' && now - p.lastOutput > 30000) setStatus(p, 'idle');
+      if (p.kind !== 'tool' && p.alive && p.status === 'working' && now - p.lastOutput > 30000) setStatus(p, 'idle');
     }
   }, 5000);
 
   // ---------------------------------------------------------------- startup
 
-  window.__ct = { tabs, get activeTab() { return activeTab; }, openTab, splitPane, closePane, showNewTab, setStatus, handleHook };
+  window.__ct = { tabs, get activeTab() { return activeTab; }, openTab, splitPane, closePane, showNewTab, showTools, runTool, setStatus, handleHook };
 
   await document.fonts.ready;
   const savedTabs = Array.isArray(saved.tabs) ? saved.tabs.filter(t => Array.isArray(t.panes) && t.panes.length) : [];

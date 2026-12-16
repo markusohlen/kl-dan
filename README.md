@@ -29,6 +29,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 - **Knows what Claude is doing.** Claude panes start with hooks that report back to the terminal. The tab dot turns blue while Claude works, amber when it needs you (permission prompt), and green when it has finished. When the window or tab isn't in view you get a Windows notification; clicking it takes you to that pane.
 - **Tabs survive restarts.** Tabs, splits and folders are restored, and each Claude pane resumes its conversation.
 - **Projects first.** **Ctrl+Shift+T** opens a picker listing your parent folders (such as `C:\Dev`) and the projects inside them: Enter starts Claude, Shift+Enter continues the last conversation, Ctrl+Enter opens a shell.
+- **Tools.** **Ctrl+Shift+P** runs scripts for jobs that don't need Claude, such as resetting the Tenstar demo data. See [Tools](#tools).
 - **Links.** Ctrl+click a file path (`src/app.ts:42`, `C:\x\File.cs(12,5)`) to open it in VS Code at that line, or a URL to open it in the browser.
 - **Paste and drop.** Ctrl+V pastes text; an image on the clipboard is saved as a PNG and pasted as a path, which Claude attaches as an image. Dropped files are pasted as paths.
 
@@ -38,6 +39,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 | --- | --- |
 | Ctrl+Shift+T | Open a project in a new tab |
 | Ctrl+Shift+E / Ctrl+Shift+D | Split with a Claude / shell pane in the same folder |
+| Ctrl+Shift+P | Run or create a tool |
 | Ctrl+Shift+W | Close pane |
 | Ctrl+Tab, Ctrl+1…9 | Switch tabs |
 | Ctrl+Alt+← / → | Move between panes |
@@ -53,6 +55,39 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 | Ctrl+= / Ctrl+- / Ctrl+0 | Font size |
 | Shift+Enter | New line in Claude's prompt |
 | F1 | All shortcuts |
+
+## Tools
+
+A tool is a folder with a `tool.json` and a script. Picking it shows a form with its options, and the script then runs in a terminal pane.
+
+To make one, press **Ctrl+Shift+P**, type a name and choose **Create**. That adds a working tool to your own tools folder and opens Claude there to write it. `tool.json` looks like this:
+
+```json
+{
+  "name": "Clean build output",
+  "description": "Deletes bin and obj folders",
+  "run": "run.ps1",
+  "warning": "Deleted folders can't be restored.",
+  "options": [
+    { "name": "Packages", "type": "checkbox", "label": "Also delete node_modules", "default": false },
+    { "name": "Folder", "type": "text", "label": "Folder", "description": "Empty means the current folder" },
+    { "name": "Configuration", "type": "choice", "label": "Configuration", "choices": ["Debug", "Release"] }
+  ]
+}
+```
+
+- **`run`** is a `.ps1`, `.js`, `.cmd`, `.bat` or `.exe` file. `.ps1` files run in Windows PowerShell 5.1, so save them as UTF-8 with BOM if they contain non-ASCII characters. `.js` files need Node.js on PATH.
+- **`options`** are the fields in the form. Each reaches a `.ps1` script as a parameter, here `param([switch]$Packages, [string]$Folder, [string]$Configuration)`, and a `.js` or `.exe` file as `--Packages` or `--Folder=value`. Unchecked boxes and empty texts are left out. `.cmd` and `.bat` files can't have options.
+- **`warning`** is shown in the form. Use it when the tool deletes or changes something. A tool with neither options nor a warning runs as soon as you pick it.
+- **It starts in the folder of the pane you ran it from.** Use `$PSScriptRoot` for files next to the script.
+- **A non-zero exit code means it failed.** If you are looking elsewhere when it ends, you get a notification.
+- **Nothing runs by itself.** Tool panes are not restored after a restart, and running one again shows the form again.
+- **Edits apply the next time you run it**, with no restart. A tool with a mistake in `tool.json` is listed with the error.
+
+| Folder | Who gets it |
+| --- | --- |
+| `%APPDATA%\Claude Terminal\tools` | Only you. Updates never touch it. |
+| `tools\` in this repository | Everyone, with the next update. To share a tool, move its folder here and push to `main`. |
 
 ## Settings
 
@@ -87,6 +122,7 @@ Your personal configuration lives in `%APPDATA%\Claude Terminal\settings.json`; 
 
 - `host/ConptyHost.cs` → `bin/ctermhost.exe` (rebuilt automatically when the source changes). It runs each pane inside a Windows pseudo console (ConPTY) and relays it over stdio. In `hook` mode it forwards Claude Code hook events to the app over a local, token-protected HTTP port.
 - `src/main.js`: the Electron main process (panes, hook server, notifications, state).
+- `src/tools.js`: finds, starts and creates tools.
 - `src/renderer/vt.js`: the terminal emulator (VT parser and screen model).
 - `src/renderer/prompt.js`: keyboard selection in Claude's prompt, which has none of its own. Shells select text themselves; the terminal only passes them the keys.
 - `src/renderer/view.js`: canvas rendering, input, selection, links and search; `app.js` holds tabs, splits and the project picker.
@@ -99,4 +135,4 @@ The hooks are passed with `claude --settings`, so your own Claude settings and h
 npm test
 ```
 
-`test/vt.test.js` covers the emulator, including a replay of a real Claude Code session; `test/prompt.test.js` covers selecting in Claude's prompt; `test/host.test.js` covers the ConPTY host. For UI testing, start the app with `CLAUDE_TERM_DEBUG=1` and drive it with `test/drive.js`.
+`test/vt.test.js` covers the emulator, including a replay of a real Claude Code session; `test/prompt.test.js` covers selecting in Claude's prompt; `test/host.test.js` covers the ConPTY host; `test/tools.test.js` covers tools. For UI testing, start the app with `CLAUDE_TERM_DEBUG=1` and drive it with `test/drive.js`.
