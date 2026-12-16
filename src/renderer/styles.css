@@ -108,6 +108,59 @@ html, body {
 #update-btn[hidden] { display: none; }
 #update-btn:hover { filter: brightness(1.1); }
 
+#usage {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+  margin: 4px 2px 2px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font: 12px var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+#usage[hidden] { display: none; }
+#usage:hover { background: var(--chrome-2); }
+#usage .limit { display: flex; align-items: center; gap: 7px; }
+#usage .meter { width: 64px; }
+#usage .percent { color: var(--fg); }
+@media (max-width: 640px) { #usage .left { display: none; } #usage .meter { width: 36px; } }
+
+.meter { position: relative; display: block; height: 6px; border-radius: 3px; background: #3a3a3a; }
+.meter .fill { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.meter.high .fill { background: var(--waiting); }
+.meter.full .fill { background: #ef6b73; }
+.meter .elapsed { position: absolute; top: -3px; bottom: -3px; width: 2px; margin-left: -1px; background: var(--fg); box-shadow: 0 0 0 1px #1f1f1f; }
+
+#usage-tip {
+  position: fixed;
+  top: 40px; right: 8px;
+  width: min(340px, calc(100vw - 16px));
+  padding: 14px 16px 12px;
+  background: #1f1f1f;
+  border: 1px solid #353535;
+  border-radius: 10px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: none;
+  z-index: 40;
+}
+#usage-tip[hidden] { display: none; }
+#usage-tip .line { display: flex; justify-content: space-between; gap: 12px; }
+#usage-tip .name { font-weight: 600; }
+#usage-tip .meter { margin: 7px 0 6px; }
+#usage-tip .limit { margin-bottom: 14px; }
+#usage-tip .muted { color: var(--muted); }
+#usage-tip .recent { border-top: 1px solid #2e2e2e; padding: 10px 0; }
+#usage-tip .share { display: grid; grid-template-columns: 34px 1fr; margin-top: 4px; }
+#usage-tip .foot { border-top: 1px solid #2e2e2e; padding-top: 9px; color: var(--muted); }
+
 /* ---------------------------------------------------------------- workspace */
 
 #workspace { position: relative; flex: 1; min-height: 0; }

@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
-const EVENTS = new Set(['pty:data', 'pty:exit', 'hook', 'focus-pane', 'open-folder', 'win:focus', 'update']);
+const EVENTS = new Set(['pty:data', 'pty:exit', 'hook', 'focus-pane', 'open-folder', 'win:focus', 'update', 'usage']);
 
 contextBridge.exposeInMainWorld('ct', {
   init: () => ipcRenderer.invoke('app:init'),
@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('ct', {
   attention: on => ipcRenderer.send('win:attention', on),
   setTitle: t => ipcRenderer.send('win:title', t),
   pathForFile: file => webUtils.getPathForFile(file),
+  refreshUsage: force => ipcRenderer.send('usage:refresh', !!force),
   restartForUpdate: () => ipcRenderer.send('update:restart'),
   capture: (id, screen) => ipcRenderer.invoke('pty:capture', id, screen),
   on: (channel, fn) => {

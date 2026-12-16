@@ -895,6 +895,81 @@
   showUpdate(init.update);
   api.on('update', showUpdate);
 
+  // ---------------------------------------------------------------- plan usage
+
+  const $usage = document.getElementById('usage');
+  const $usageTip = document.getElementById('usage-tip');
+  const USAGE_HIGH = 80;
+  let usage = init.usage;
+
+  function duration(ms) {
+    const min = Math.max(1, Math.ceil(ms / 60000));
+    const d = Math.floor(min / 1440), h = Math.floor(min / 60) % 24, m = min % 60;
+    return d ? d + 'd ' + h + 'h' : h ? h + 'h ' + m + 'm' : m + 'm';
+  }
+
+  function clock(time) {
+    const at = new Date(time);
+    const hour = at.toLocaleTimeString(init.locale || [], { hour: 'numeric', minute: '2-digit' });
+    return at.toDateString() === new Date().toDateString() ? hour : at.toLocaleDateString('en', { weekday: 'short' }) + ' ' + hour;
+  }
+
+  // Between two checks the reset time is enough to know that a limit is empty again.
+  function currentLimits() {
+    const now = Date.now();
+    return usage.limits.map(l => {
+      const left = l.resetsAt ? l.resetsAt - now : null;
+      const reset = left !== null && left <= 0;
+      const elapsed = l.windowMs && left > 0 && left <= l.windowMs ? 100 - left / l.windowMs * 100 : null;
+      const label = l.name.replace(/^Current /, '').replace(' (all models)', '').replace(/^./, c => c.toUpperCase());
+      return { name: l.name, label, percent: reset ? 0 : l.percent, resetsAt: l.resetsAt, left, reset, elapsed };
+    });
+  }
+
+  function meter(limit, withElapsed) {
+    const level = limit.percent >= 95 ? ' full' : limit.percent >= USAGE_HIGH ? ' high' : '';
+    return '<span class="meter' + level + '"><span class="fill" style="width:' + limit.percent + '%"></span>' +
+      (withElapsed && limit.elapsed !== null ? '<span class="elapsed" style="left:' + limit.elapsed + '%"></span>' : '') + '</span>';
+  }
+
+  function renderUsage() {
+    $usage.hidden = !usage;
+    if (!usage) return;
+    const limits = currentLimits();
+    const shown = limits.filter((l, i) => i === 0 || l.percent >= USAGE_HIGH);
+    $usage.innerHTML = shown.map(l => '<span class="limit">' + (shown.length > 1 ? '<span>' + esc(l.label) + '</span>' : '') + meter(l) +
+      '<span class="percent">' + Math.round(l.percent) + '%</span>' + (l.left > 0 ? '<span class="left">' + duration(l.left) + '</span>' : '') + '</span>').join('');
+    $usage.setAttribute('aria-label', 'Claude usage: ' + limits.map(l => l.label + ' ' + Math.round(l.percent) + '%' + (l.left > 0 ? ', resets in ' + duration(l.left) : '')).join('; '));
+    if (!$usageTip.hidden) renderUsageTip(limits);
+  }
+
+  function renderUsageTip(limits) {
+    const when = l => l.left === null ? '' : l.reset ? 'Reset at ' + clock(l.resetsAt) : 'Resets ' + clock(l.resetsAt) + ' · in ' + duration(l.left);
+    const recent = usage.recent && usage.recent.rows.length ? usage.recent : null;
+    const age = Date.now() - usage.at;
+    $usageTip.innerHTML = limits.map(l => '<div class="limit"><div class="line"><span class="name">' + esc(l.name) + '</span><span>' + Math.round(l.percent) + '% used</span></div>' +
+      meter(l, true) + '<div class="muted">' + esc(when(l)) + '</div></div>').join('') +
+      (recent ? '<div class="recent"><div class="line"><span class="name">' + esc(recent.title) + '</span><span class="muted">' + esc(recent.summary) + '</span></div>' +
+        recent.rows.map(r => '<div class="share"><span>' + r.percent + '%</span><span class="muted">' + esc(r.text) + '</span></div>').join('') + '</div>' : '') +
+      '<div class="foot">' + (limits.some(l => l.elapsed !== null) ? 'The white line is how much of the period has passed.<br>' : '') +
+      'Updated ' + (age < 60000 ? 'just now' : duration(age - 59999) + ' ago') + ' · click to refresh</div>';
+  }
+
+  function showUsageTip(on) {
+    $usageTip.hidden = !on;
+    if (on) { renderUsage(); api.refreshUsage(); }
+  }
+
+  $usage.addEventListener('mouseenter', () => showUsageTip(true));
+  $usage.addEventListener('mouseleave', () => showUsageTip(false));
+  $usage.addEventListener('focus', () => showUsageTip(true));
+  $usage.addEventListener('blur', () => showUsageTip(false));
+  $usage.addEventListener('mousedown', e => e.preventDefault());
+  $usage.addEventListener('click', () => api.refreshUsage(true));
+  api.on('usage', next => { usage = next; renderUsage(); });
+  setInterval(renderUsage, 20000);
+  renderUsage();
+
   document.getElementById('add-tab').addEventListener('click', showNewTab);
   document.getElementById('tools-btn').addEventListener('click', showTools);
   document.getElementById('help-btn').addEventListener('click', showHelp);

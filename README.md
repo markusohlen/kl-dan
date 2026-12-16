@@ -27,6 +27,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (de
 
 - **Rendering that holds up.** Claude runs in its flicker-free full-screen renderer (`CLAUDE_CODE_NO_FLICKER=1`), and the terminal implements everything that renderer uses: alternate screen, SGR mouse, synchronized output, bracketed paste, truecolor. Box-drawing and block characters are drawn as shapes, so borders and the logo line up at any font size. If a screen ever looks wrong, **Ctrl+Shift+L** repaints it, which replaces "resize the window to fix it". It also saves the pane's recent output and screen to `%TEMP%\claude-terminal\captures` (the last five are kept), so the garbling can be replayed and fixed: `node test/replay-capture.js <file>`.
 - **Knows what Claude is doing.** Claude panes start with hooks that report back to the terminal. The tab dot turns blue while Claude works, amber when it needs you (permission prompt), and green when it has finished. When the window or tab isn't in view you get a Windows notification; clicking it takes you to that pane.
+- **Shows your plan usage.** The bar in the top right corner shows how much of Claude's 5-hour session limit is used and how long until it resets. A weekly limit joins it from 80%. Hover for every limit, its reset time and what used the most in the last 24 hours; click to check again. It comes from Claude Code's own `/usage`, which costs no tokens, and stays hidden when you don't use a Claude subscription.
 - **Tabs survive restarts.** Tabs, splits and folders are restored, and each Claude pane resumes its conversation.
 - **Projects first.** **Ctrl+Shift+T** opens a picker listing your parent folders (such as `C:\Dev`) and the projects inside them: Enter starts Claude, Shift+Enter continues the last conversation, Ctrl+Enter opens a shell.
 - **Tools.** **Ctrl+Shift+P** runs scripts for jobs that don't need Claude, such as resetting the Tenstar demo data. See [Tools](#tools).
@@ -114,6 +115,7 @@ Your personal configuration lives in `%APPDATA%\Claude Terminal\settings.json`; 
 | `fontFamily`, `fontSize`, `lineHeight` | Cascadia Mono, `14`, `1.2` | The terminal font. Ctrl+= / Ctrl+- zoom is remembered separately; `fontSize` is the starting size and what Ctrl+0 resets to. |
 | `scrollback` | `10000` | How many lines a pane keeps for scrolling back. Claude's full-screen mode keeps its own history, so this mostly affects shell panes. |
 | `notifications` | `true` | Windows notifications when Claude needs you or finishes while you're looking elsewhere. Turning it off keeps the coloured tab dots. |
+| `usageBar` | `true` | The plan usage bar. It is checked at start, when Claude finishes, and every five minutes while you use the window or Claude works. `false` removes it and stops the checks. |
 | `copyOnSelect` | `false` | `true` copies text as soon as you select it, without needing Ctrl+C. |
 | `confirmQuit` | `true` | Asks before closing the window while Claude is working in a pane. |
 | `theme` | `{}` | Colour overrides: `background`, `foreground`, `cursor` (also the accent colour), `cursorText`, `selection`, `link`, `searchMatch`, `searchCurrent`, and `palette` (a list of 16 colours). For example, `{ "background": "#101418", "cursor": "#4ea1ff" }`. |
@@ -123,6 +125,7 @@ Your personal configuration lives in `%APPDATA%\Claude Terminal\settings.json`; 
 - `host/ConptyHost.cs` → `bin/ctermhost.exe` (rebuilt automatically when the source changes). It runs each pane inside a Windows pseudo console (ConPTY) and relays it over stdio. In `hook` mode it forwards Claude Code hook events to the app over a local, token-protected HTTP port.
 - `src/main.js`: the Electron main process (panes, hook server, notifications, state).
 - `src/tools.js`: finds, starts and creates tools.
+- `src/usage.js`: reads plan usage from `claude -p /usage`.
 - `src/renderer/vt.js`: the terminal emulator (VT parser and screen model).
 - `src/renderer/prompt.js`: keyboard selection in Claude's prompt, which has none of its own. Shells select text themselves; the terminal only passes them the keys.
 - `src/renderer/view.js`: canvas rendering, input, selection, links and search; `app.js` holds tabs, splits and the project picker.
@@ -135,4 +138,4 @@ The hooks are passed with `claude --settings`, so your own Claude settings and h
 npm test
 ```
 
-`test/vt.test.js` covers the emulator, including a replay of a real Claude Code session; `test/prompt.test.js` covers selecting in Claude's prompt; `test/host.test.js` covers the ConPTY host; `test/tools.test.js` covers tools. For UI testing, start the app with `CLAUDE_TERM_DEBUG=1` and drive it with `test/drive.js`.
+`test/vt.test.js` covers the emulator, including a replay of a real Claude Code session; `test/prompt.test.js` covers selecting in Claude's prompt; `test/host.test.js` covers the ConPTY host; `test/tools.test.js` covers tools; `test/usage.test.js` covers reading plan usage. For UI testing, start the app with `CLAUDE_TERM_DEBUG=1` and drive it with `test/drive.js`.

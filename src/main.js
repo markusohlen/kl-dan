@@ -11,6 +11,7 @@ const { StringDecoder } = require('string_decoder');
 const { buildIcons } = require('./icon');
 const { LAUNCHER_SRC, cscPath, launcherCscArgs } = require('./launcher-build');
 const { listTools, toolCommand, createTool } = require('./tools');
+const { USAGE_ARGS, readUsage } = require('./usage');
 
 const ROOT = path.join(__dirname, '..');
 const HOST_SRC = path.join(ROOT, 'host', 'ConptyHost.cs');
@@ -85,6 +86,7 @@ const DEFAULT_SETTINGS = {
   claudeFullscreen: true,
   scrollback: 10000,
   notifications: true,
+  usageBar: true,
   copyOnSelect: false,
   confirmQuit: true,
   theme: {},
@@ -106,6 +108,10 @@ let quitting = false;
 let relaunchForUpdate = false;
 let updateInfo = null;
 let updateChecking = false;
+let usage = null;
+let usageAskedAt = 0;
+let usageAsking = false;
+let usageSupported = true;
 const toasts = new Set();
 
 // ------------------------------------------------------------------ setup
@@ -372,7 +378,7 @@ function commandLine(exe, args) {
   return /\.(cmd|bat)$/i.test(exe) ? 'cmd.exe /d /s /c "' + parts + '"' : parts;
 }
 
-function paneEnv(id) {
+function claudeEnv() {
   const env = Object.assign({}, process.env);
   // Started from inside a Claude Code session (e.g. while developing): don't leak its session markers into new sessions.
   if (env.CLAUDECODE) {
@@ -380,6 +386,11 @@ function paneEnv(id) {
     for (const k of Object.keys(env)) if (k === 'CLAUDECODE' || k.startsWith('CLAUDE_') || agentOnly.includes(k)) delete env[k];
   }
   for (const k of Object.keys(env)) if (k.startsWith('ELECTRON_') || k.startsWith('CLAUDE_TERM_')) delete env[k];
+  return env;
+}
+
+function paneEnv(id) {
+  const env = claudeEnv();
   env.CLAUDE_TERM_PORT = String(hookPort);
   env.CLAUDE_TERM_TOKEN = hookToken;
   env.CLAUDE_TERM_PANE = id;
@@ -541,6 +552,44 @@ ipcMain.on('pty:ack', (_e, id, n) => {
   if (p.paused && p.unacked < 512 * 1024) { p.paused = false; p.proc.stdout.resume(); }
 });
 
+// ------------------------------------------------------------------ plan usage
+
+const MINUTE = 60 * 1000;
+
+function refreshUsage(maxAge) {
+  if (!settings.usageBar || !claudePath || !usageSupported || usageAsking) return;
+  const now = Date.now();
+  const wasReset = usage && usage.limits.some(l => l.resetsAt && l.resetsAt <= now && l.resetsAt > usageAskedAt);
+  if (!wasReset && now - usageAskedAt < maxAge) return;
+  usageAskedAt = now;
+  usageAsking = true;
+  const script = /\.(cmd|bat)$/i.test(claudePath);
+  const file = script ? 'cmd.exe' : claudePath;
+  const args = script ? ['/d', '/s', '/c', '"' + [claudePath, ...USAGE_ARGS].map(quoteArg).join(' ') + '"'] : USAGE_ARGS;
+  const options = { cwd: USER, env: claudeEnv(), windowsHide: true, windowsVerbatimArguments: script, timeout: 30000 };
+  const child = execFile(file, args, options, (err, stdout) => {
+    usageAsking = false;
+    if (err) { console.error('usage', err.message); return; }
+    try {
+      const next = readUsage(stdout, Date.now());
+      // Asking again would cost tokens every time.
+      if (!next) { usageSupported = false; console.error('usage: this Claude Code version has no /usage for scripts'); return; }
+      if (!next.limits.length) return;
+      usage = next;
+      toRenderer('usage', usage);
+    } catch (e) { console.error('usage', e.message); }
+  });
+  child.stdin.on('error', () => { });
+  child.stdin.end();
+}
+
+function scheduleUsage() {
+  refreshUsage(0);
+  setInterval(() => { if (busyCount > 0 || (win && win.isFocused())) refreshUsage(5 * MINUTE); }, 30 * 1000);
+}
+
+ipcMain.on('usage:refresh', (_e, force) => refreshUsage(force ? 5000 : MINUTE));
+
 // ------------------------------------------------------------------ hook + debug server
 
 function readBody(req, limit) {
@@ -568,6 +617,7 @@ function startServer() {
           let payload = {};
           try { payload = JSON.parse(body); } catch { }
           toRenderer('hook', String(req.headers['x-pane'] || ''), payload);
+          if (payload && payload.hook_event_name === 'Stop') refreshUsage(MINUTE);
           return done(200, 'ok');
         }
         if (DEBUG && req.method === 'POST' && req.url === '/debug/exec') {
@@ -640,10 +690,12 @@ ipcMain.handle('app:init', () => ({
   settings,
   state: readJson(STATE_FILE, null),
   home: os.homedir(),
+  locale: app.getSystemLocale(),
   claudeFound: !!claudePath,
   settingsFile: SETTINGS_FILE,
   debug: DEBUG,
   update: updateInfo,
+  usage,
 }));
 
 ipcMain.on('update:restart', () => {
@@ -879,6 +931,7 @@ app.whenReady().then(async () => {
   try { repairElectronShortcuts(); } catch (e) { console.error('electron shortcut', e); }
   try { ensureLauncher(); } catch (e) { console.error('launcher', e); }
   scheduleUpdates();
+  scheduleUsage();
   const dir = openFolderArg(process.argv);
   if (dir) win.webContents.once('did-finish-load', () => setTimeout(() => toRenderer('open-folder', dir), 300));
 });
