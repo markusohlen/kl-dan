@@ -199,8 +199,18 @@
       try { await job(); }
       finally {
         this.busy = false;
-        while (this.queue.length && !this.busy) this.queue.shift()();
+        while (this.queue.length && !this.busy) {
+          const next = this.queue.shift();
+          this.draining = true;
+          try { next(); } finally { this.draining = false; }
+        }
       }
+    }
+
+    // Keeps input for when the current job is done. Input that was already next in line stays first.
+    defer(input) {
+      if (this.draining) this.queue.unshift(input);
+      else this.queue.push(input);
     }
 
     // The prompt cannot be read while Claude is halfway through drawing a frame, so hold input until it is done.
@@ -208,13 +218,13 @@
     waitForFrame(cursorToo) {
       const unsettled = () => {
         if (this.vt.modes.sync) return true;
-        if (!cursorToo || !this.sel || !this.movedFrom || Date.now() - this.sentAt > 150) return false;
+        if (!cursorToo || !this.sel || !this.movedFrom || Date.now() - this.sentAt > 250) return false;
         const p = this.prompt();
         return !!p && same(p.cursor, this.movedFrom);
       };
       if (this.busy || !unsettled()) return;
       this.run(async () => {
-        const end = Date.now() + 150;
+        const end = Date.now() + 250;
         while (unsettled() && Date.now() < end) await new Promise(r => setTimeout(r, 2));
       });
     }
@@ -229,6 +239,15 @@
       }
     }
 
+    // Waits until text typed a moment ago is on screen: Claude has answered and the cursor has stopped moving.
+    settled() {
+      let at = null, since = 0;
+      return this.until(p => {
+        if (!at || !same(p.cursor, at)) { at = p.cursor; since = Date.now(); }
+        return this.echoed && Date.now() - since >= 40;
+      }, 400);
+    }
+
     // Selects with a key such as Shift+Left. Returns false when Claude should get the key instead.
     move(key, ctrl) {
       const p = this.prompt();
@@ -240,9 +259,9 @@
         // The next Up or Down depends on which row this one reaches.
         if (/^Arrow(Up|Down)$/.test(key)) return this.until(r => !same(r.cursor, q.cursor), 150);
       };
-      // Text typed just before may not be on screen yet, and the anchor must come after it.
-      if (!(this.sel && !this.sel.all) && !this.echoed && Date.now() - this.sentAt < 150) {
-        this.run(async () => { const q = await this.until(() => this.echoed, 150) || this.prompt(); if (q) await go(q); });
+      // The anchor must come after text that was typed just before.
+      if (!(this.sel && !this.sel.all) && Date.now() - this.sentAt < 150) {
+        this.run(async () => { const q = await this.settled() || this.prompt(); if (q) await go(q); });
       } else this.run(() => go(p));
       return true;
     }

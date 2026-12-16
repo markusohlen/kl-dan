@@ -206,11 +206,26 @@ const PARA = 'The quick brown fox jumps over the lazy dog and then runs all the 
 
   await test('rapid Shift+Up waits for the cursor instead of reaching the history', async () => {
     const c = new FakeClaude('one\ntwo');
-    const up = () => { if (c.sel.busy) c.sel.queue.push(up); else c.sel.move('ArrowUp', false); };
+    const up = () => { if (c.sel.busy) c.sel.defer(up); else c.sel.move('ArrowUp', false); };
     for (let i = 0; i < 5; i++) up();
     await new Promise(r => setTimeout(r, 900));
     assert.strictEqual(c.pos, 0);
     assert.strictEqual(await c.sel.text(), 'one\r\ntwo');
+  });
+
+  await test('input that has to wait twice keeps its order', async () => {
+    const c = new FakeClaude('one two');
+    const type = ch => {
+      c.sel.waitForFrame(true);
+      if (c.sel.busy) c.sel.defer(() => type(ch));
+      else if (c.sel.active) c.sel.run(async () => { await c.sel.remove(); c.sel.send(ch); });
+      else c.sel.send(ch);
+    };
+    c.sel.run(() => settle());
+    c.sel.defer(() => c.sel.move('ArrowLeft', true));
+    for (const ch of 'xyz') type(ch);
+    await new Promise(r => setTimeout(r, 400));
+    assert.strictEqual(c.text, 'one xyz');
   });
 
   await test('pasted-text chips count as one character', async () => {
@@ -234,10 +249,10 @@ const PARA = 'The quick brown fox jumps over the lazy dog and then runs all the 
 
   await test('the anchor waits for text that is not on screen yet', async () => {
     const c = new FakeClaude('one');
-    c.sel.send(' two');
+    for (const ch of ' two') c.sel.send(ch);
     assert.ok(c.sel.move('ArrowLeft', true));
     assert.strictEqual(c.sel.busy, true);
-    await settle(); await settle();
+    await new Promise(r => setTimeout(r, 120));
     assert.strictEqual(await c.sel.text(), 'two');
   });
 

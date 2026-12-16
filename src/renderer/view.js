@@ -778,7 +778,7 @@
 
     userInput(data) {
       if (this.dead) return;
-      if (this.promptSel.busy) { this.promptSel.queue.push(() => this.userInput(data)); return; }
+      if (this.promptSel.busy) { this.promptSel.defer(() => this.userInput(data)); return; }
       if (this.sel) this.clearSelection();
       this.promptSel.clear();
       this.claudeSelects = false;
@@ -791,7 +791,7 @@
     insert(data) {
       const ps = this.promptSel;
       if (ps.sel) ps.waitForFrame(true);
-      if (ps.busy) { ps.queue.push(() => this.insert(data)); return; }
+      if (ps.busy) { ps.defer(() => this.insert(data)); return; }
       if (!this.dead && ps.active) ps.run(async () => { await ps.remove(); ps.send(data); });
       else this.userInput(data);
     }
@@ -929,7 +929,7 @@
       const seq = encodeKey({ key: e.key, code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift, meta: e.metaKey, altGraph }, this.vt.modes);
       if (shift || ctrl || this.promptSel.sel) this.promptSel.waitForFrame(!(shift && /^(Arrow|Home$|End$)/.test(e.key)));
       if (this.promptSel.busy) {
-        if (seq != null || ctrl) { e.preventDefault(); this.promptSel.queue.push(() => this.onKeyDown(e)); }
+        if (seq != null || ctrl) { e.preventDefault(); this.promptSel.defer(() => this.onKeyDown(e)); }
         return;
       }
       if (this.promptKey(e, ctrl, alt, shift)) { e.preventDefault(); return; }
