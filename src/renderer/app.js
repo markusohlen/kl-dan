@@ -948,11 +948,11 @@
     const recent = usage.recent && usage.recent.rows.length ? usage.recent : null;
     const age = Date.now() - usage.at;
     $usageTip.innerHTML = limits.map(l => '<div class="limit"><div class="line"><span class="name">' + esc(l.name) + '</span><span>' + Math.round(l.percent) + '% used</span></div>' +
-      meter(l, true) + '<div class="muted">' + esc(when(l)) + '</div></div>').join('') +
+      meter(l, true) + '<div class="line muted"><span>' + esc(when(l)) + '</span>' +
+      (l.elapsed !== null ? '<span class="passed">' + Math.round(l.elapsed) + '% of time passed</span>' : '') + '</div></div>').join('') +
       (recent ? '<div class="recent"><div class="line"><span class="name">' + esc(recent.title) + '</span><span class="muted">' + esc(recent.summary) + '</span></div>' +
         recent.rows.map(r => '<div class="share"><span>' + r.percent + '%</span><span class="muted">' + esc(r.text) + '</span></div>').join('') + '</div>' : '') +
-      '<div class="foot">' + (limits.some(l => l.elapsed !== null) ? 'The white line is how much of the period has passed.<br>' : '') +
-      'Updated ' + (age < 60000 ? 'just now' : duration(age - 59999) + ' ago') + ' · click to refresh</div>';
+      '<div class="foot">Updated ' + (age < 60000 ? 'just now' : duration(age - 59999) + ' ago') + ' · click to refresh</div>';
   }
 
   function showUsageTip(on) {

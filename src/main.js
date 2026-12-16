@@ -87,6 +87,7 @@ const DEFAULT_SETTINGS = {
   scrollback: 10000,
   notifications: true,
   usageBar: true,
+  usageCheckMinutes: 5,
   copyOnSelect: false,
   confirmQuit: true,
   theme: {},
@@ -584,8 +585,9 @@ function refreshUsage(maxAge) {
 }
 
 function scheduleUsage() {
+  const minutes = Math.max(1, Number(settings.usageCheckMinutes) || DEFAULT_SETTINGS.usageCheckMinutes);
   refreshUsage(0);
-  setInterval(() => { if (busyCount > 0 || (win && win.isFocused())) refreshUsage(5 * MINUTE); }, 30 * 1000);
+  setInterval(() => { if (busyCount > 0 || (win && win.isFocused())) refreshUsage(minutes * MINUTE); }, 10 * 1000);
 }
 
 ipcMain.on('usage:refresh', (_e, force) => refreshUsage(force ? 5000 : MINUTE));

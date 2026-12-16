@@ -157,6 +157,7 @@ html, body {
 #usage-tip .meter { margin: 7px 0 6px; }
 #usage-tip .limit { margin-bottom: 14px; }
 #usage-tip .muted { color: var(--muted); }
+#usage-tip .passed::before { content: ""; display: inline-block; width: 2px; height: 10px; margin-right: 6px; vertical-align: -1px; background: var(--fg); }
 #usage-tip .recent { border-top: 1px solid #2e2e2e; padding: 10px 0; }
 #usage-tip .share { display: grid; grid-template-columns: 34px 1fr; margin-top: 4px; }
 #usage-tip .foot { border-top: 1px solid #2e2e2e; padding-top: 9px; color: var(--muted); }
