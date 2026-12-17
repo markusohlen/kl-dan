@@ -661,10 +661,14 @@
       const label = '<label for="' + id + '">' + esc(o.label) + '</label>';
       const help = o.description ? '<div class="about">' + esc(o.description) + '</div>' : '';
       if (o.type === 'checkbox') return '<div class="field check"><input type="checkbox" id="' + id + '"' + (value ? ' checked' : '') + '><div>' + label + help + '</div></div>';
-      const input = o.type === 'choice'
-        ? '<select id="' + id + '">' + o.choices.map(c => '<option' + (c === value ? ' selected' : '') + '>' + esc(c) + '</option>').join('') + '</select>'
-        : '<input type="text" id="' + id + '" spellcheck="false" value="' + esc(value) + '">';
-      return '<div class="field">' + label + input + help + '</div>';
+      if (o.type === 'choice') {
+        // A value from an earlier run may have been removed from the tool since.
+        const picked = o.choices.includes(value) ? value : o.default;
+        return '<div class="field" role="radiogroup" aria-labelledby="' + id + '"><span id="' + id + '">' + esc(o.label) + '</span><div class="choices">' +
+          o.choices.map(c => '<label><input type="radio" name="' + id + '" value="' + esc(c) + '"' + (c === picked ? ' checked' : '') + '>' + esc(c) + '</label>').join('') +
+          '</div>' + help + '</div>';
+      }
+      return '<div class="field">' + label + '<input type="text" id="' + id + '" spellcheck="false" value="' + esc(value) + '">' + help + '</div>';
     };
     $overlay.hidden = false;
     $overlay.innerHTML =
@@ -673,13 +677,14 @@
       (tool.description ? '<div class="about intro">' + esc(tool.description) + '</div>' : '') +
       (tool.warning ? '<div class="warn">' + esc(tool.warning) + '</div>' : '') +
       (tool.options.length ? '<div class="fields">' + tool.options.map(field).join('') + '</div>' : '') +
-      '<div class="footer"><span class="hints">' + (tool.options.length ? '<kbd>Space</kbd> select &nbsp; <kbd>↑</kbd> <kbd>↓</kbd> move &nbsp; <kbd>Enter</kbd> run' : '') + '</span><button type="button" class="cancel">Cancel</button><button class="primary">Run</button></div></form>';
+      '<div class="footer"><span class="hints">' + (tool.options.some(o => o.type === 'checkbox') ? '<kbd>Space</kbd> select &nbsp; ' : '') + (tool.options.length ? '<kbd>↑</kbd> <kbd>↓</kbd> move &nbsp; <kbd>Enter</kbd> run' : '') + '</span><button type="button" class="cancel">Cancel</button><button class="primary">Run</button></div></form>';
     const form = $overlay.querySelector('form');
     form.addEventListener('submit', e => {
       e.preventDefault();
       const chosen = {};
       tool.options.forEach((o, i) => {
-        const el = document.getElementById('tool-option-' + i);
+        const id = 'tool-option-' + i;
+        const el = o.type === 'choice' ? form.querySelector('input[name="' + id + '"]:checked') : document.getElementById(id);
         chosen[o.name] = o.type === 'checkbox' ? el.checked : el.value;
       });
       closeDialog();
@@ -688,20 +693,23 @@
     const cancel = form.querySelector('.cancel');
     const runButton = form.querySelector('.primary');
     cancel.addEventListener('click', closeDialog);
-    const stops = [...form.querySelectorAll('.fields input, .fields select'), runButton];
+    // A choice is one stop, at its picked value.
+    const findStops = () => [...form.querySelectorAll('.fields input:not([type="radio"]), .fields input:checked[type="radio"]'), runButton];
     form.addEventListener('keydown', e => {
+      const stops = findStops();
       const at = stops.indexOf(e.target);
       if (e.key === 'Enter' && (e.repeat || (tool.warning && at >= 0 && e.target !== runButton))) {
         // With a warning, Enter only moves on to Run, so a double Enter after picking the tool does not start it.
         e.preventDefault();
         if (!e.repeat) runButton.focus();
-      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && at >= 0 && e.target.tagName !== 'SELECT') {
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && at >= 0 && e.target.type !== 'radio') {
+        // In a choice the arrows pick a value, which the browser does itself.
         e.preventDefault();
         const next = stops[at + (e.key === 'ArrowDown' ? 1 : -1)];
         if (next) next.focus();
       }
     });
-    (tool.options.length ? stops[0] : cancel).focus();
+    (tool.options.length ? findStops()[0] : cancel).focus();
   }
 
   async function showTools() {

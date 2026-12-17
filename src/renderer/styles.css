@@ -393,7 +393,7 @@ kbd {
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field.check { flex-direction: row; align-items: flex-start; gap: 10px; }
 .field.check input { margin: 2px 0 0; width: 15px; height: 15px; flex: none; accent-color: var(--accent); }
-.field input[type="text"], .field select {
+.field input[type="text"] {
   padding: 7px 10px;
   background: #151515;
   border: 1px solid #383838;
@@ -402,7 +402,13 @@ kbd {
   font: 13px var(--ui-font);
   outline: none;
 }
-.field input[type="text"]:focus, .field select:focus { border-color: var(--accent); }
+.field input[type="text"]:focus { border-color: var(--accent); }
+.choices { display: flex; flex-direction: column; gap: 2px; padding: 4px; background: #151515; border: 1px solid #383838; border-radius: 7px; }
+.choices:focus-within { border-color: var(--accent); }
+.choices label { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 5px; overflow-wrap: anywhere; }
+.choices label:has(:checked) { background: #2d2d2d; }
+.choices input { appearance: none; margin: 0; width: 15px; height: 15px; flex: none; border: 1px solid #6a6a6a; border-radius: 50%; outline: none; }
+.choices input:checked { border: 5px solid var(--accent); }
 .modal .footer button.primary { background: var(--accent); border-color: var(--accent); color: #1a1a1a; font-weight: 600; }
 .field.check input:focus-visible, .modal .footer button:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px; }
 

@@ -78,7 +78,7 @@ To make one, press **Ctrl+Shift+P**, type a name and choose **Create**. That add
 ```
 
 - **`run`** is a `.ps1`, `.js`, `.cmd`, `.bat` or `.exe` file. `.ps1` files run in Windows PowerShell 5.1, so save them as UTF-8 with BOM if they contain non-ASCII characters. `.js` files need Node.js on PATH.
-- **`options`** are the fields in the form. Each reaches a `.ps1` script as a parameter, here `param([switch]$Packages, [string]$Folder, [string]$Configuration)`, and a `.js` or `.exe` file as `--Packages` or `--Folder=value`. Unchecked boxes and empty texts are left out. `.cmd` and `.bat` files can't have options.
+- **`options`** are the fields in the form. Each reaches a `.ps1` script as a parameter, here `param([switch]$Packages, [string]$Folder, [string]$Configuration)`, and a `.js` or `.exe` file as `--Packages` or `--Folder=value`. Unchecked boxes and empty texts are left out. A `choice` lists all its values; ↑ and ↓ pick one, and Tab goes to the next field. `.cmd` and `.bat` files can't have options.
 - **`warning`** is shown in the form. Use it when the tool deletes or changes something. A tool with neither options nor a warning runs as soon as you pick it.
 - **It starts in the folder of the pane you ran it from.** Use `$PSScriptRoot` for files next to the script.
 - **A non-zero exit code means it failed.** If you are looking elsewhere when it ends, you get a notification.
