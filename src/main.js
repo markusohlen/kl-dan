@@ -25,11 +25,11 @@ const PROFILE = (process.env.CLAUDE_TERM_PROFILE || '').replace(/[^\w-]/g, '');
 const LAUNCHER = process.env.CLAUDE_TERM_LAUNCHER && fs.existsSync(process.env.CLAUDE_TERM_LAUNCHER) ? process.env.CLAUDE_TERM_LAUNCHER : null;
 // Windows shows one Start entry per app ID, and Electron creates its own "Electron" shortcut for notifications
 // when none carries the ID, so a development copy must not share the installed app's ID.
-const APP_ID = LAUNCHER ? 'ClaudeTerminal' : 'ClaudeTerminal.Dev';
+const APP_ID = LAUNCHER ? 'Kladan' : 'Kladan.Dev';
 const UPDATE_BRANCH = 'main';
 
-app.setName('Claude Terminal');
-if (PROFILE) app.setPath('userData', path.join(app.getPath('appData'), 'Claude Terminal ' + PROFILE));
+app.setName('Klådan');
+if (PROFILE) app.setPath('userData', path.join(app.getPath('appData'), 'Klådan ' + PROFILE));
 app.setAppUserModelId(APP_ID);
 // Toast notifications need a Start Menu shortcut carrying the app ID and this CLSID; a fixed value keeps it stable across runs.
 const TOAST_CLSID = LAUNCHER ? '{8E2C4B1A-5D3F-4A6E-9B7C-1F2E3D4C5B6A}' : '{3B9D2E7F-6A1C-4F8B-A2D5-7E4C1B9F0D3E}';
@@ -51,7 +51,7 @@ const SETTINGS_FILE = path.join(USER, 'settings.json');
 const STATE_FILE = path.join(USER, 'state.json');
 const HOOKS_FILE = path.join(USER, 'claude-hooks.json');
 const UPDATE_FILE = path.join(USER, 'update.json');
-const CLIP_DIR = path.join(os.tmpdir(), 'claude-terminal');
+const CLIP_DIR = path.join(os.tmpdir(), 'kladan');
 const SHARED_TOOLS = path.join(ROOT, 'tools');
 const MY_TOOLS = path.join(USER, 'tools');
 
@@ -189,7 +189,7 @@ function launcherShortcut() {
 
 function ensureInstalledShortcut() {
   if (!LAUNCHER || PROFILE) return;
-  const lnk = path.join(PROGRAMS_DIR, 'Claude Terminal.lnk');
+  const lnk = path.join(PROGRAMS_DIR, 'Klådan.lnk');
   const cur = readLink(lnk);
   if (cur && samePath(cur.target, LAUNCHER) && !cur.args && cur.appUserModelId === APP_ID &&
     String(cur.toastActivatorClsid).toUpperCase() === TOAST_CLSID) return;
@@ -199,7 +199,7 @@ function ensureInstalledShortcut() {
 // The shortcut of ours that Windows should list for APP_ID, if there is one.
 function ownShortcut() {
   if (PROFILE) return null;
-  const lnk = path.join(PROGRAMS_DIR, LAUNCHER ? 'Claude Terminal.lnk' : 'Claude Terminal (dev).lnk');
+  const lnk = path.join(PROGRAMS_DIR, LAUNCHER ? 'Klådan.lnk' : 'Klådan (dev).lnk');
   const cur = readLink(lnk);
   return cur && cur.appUserModelId === APP_ID ? lnk : null;
 }
@@ -317,7 +317,7 @@ function installShortcut() {
     appUserModelId: APP_ID,
     toastActivatorClsid: TOAST_CLSID,
   };
-  const lnk = path.join(programs, 'Claude Terminal (dev).lnk');
+  const lnk = path.join(programs, 'Klådan (dev).lnk');
   const ok = shell.writeShortcutLink(lnk, fs.existsSync(lnk) ? 'replace' : 'create', options);
   console.log(ok ? 'Shortcut written: ' + lnk : 'Could not write shortcut: ' + lnk);
 }
@@ -421,7 +421,7 @@ function toRenderer(channel, ...args) {
 
 // Each pane keeps the tail of its output and size changes, so a garbled screen can be saved and replayed (Ctrl+Shift+L).
 const RECORD_LIMIT = 4 * 1024 * 1024;
-const CAPTURE_DIR = path.join(os.tmpdir(), 'claude-terminal', 'captures');
+const CAPTURE_DIR = path.join(os.tmpdir(), 'kladan', 'captures');
 
 function record(p, entry) {
   entry.t = Date.now();
@@ -808,7 +808,7 @@ ipcMain.handle('clip:saveImage', async () => {
 });
 ipcMain.on('notify', (_e, n) => {
   if (!settings.notifications || !Notification.isSupported() || !n) return;
-  const toast = new Notification({ title: String(n.title || 'Claude Terminal'), body: String(n.body || ''), icon: ICON_PNG, silent: false });
+  const toast = new Notification({ title: String(n.title || 'Klådan'), body: String(n.body || ''), icon: ICON_PNG, silent: false });
   toasts.add(toast);
   toast.on('click', () => {
     if (win) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
@@ -843,7 +843,7 @@ function createWindow() {
     y: bounds ? bounds.y : undefined,
     minWidth: 400,
     minHeight: 250,
-    title: 'Claude Terminal',
+    title: 'Klådan',
     backgroundColor: themeBackground(),
     icon: nativeImage.createFromPath(ICON_PNG),
     autoHideMenuBar: true,
@@ -863,7 +863,7 @@ function createWindow() {
     appIconPath: LAUNCHER || ICON_ICO,
     appIconIndex: 0,
     relaunchCommand: LAUNCHER ? '"' + LAUNCHER + '"' : '"' + process.execPath + '" "' + ROOT + '"',
-    relaunchDisplayName: 'Claude Terminal',
+    relaunchDisplayName: 'Klådan',
   });
   if (state && state.window && state.window.maximized) win.maximize();
   win.once('ready-to-show', () => win.show());
@@ -879,7 +879,7 @@ function createWindow() {
         buttons: ['Quit', 'Cancel'],
         defaultId: 1,
         cancelId: 1,
-        title: 'Claude Terminal',
+        title: 'Klådan',
         message: busyCount === 1 ? '1 pane is still working.' : busyCount + ' panes are still working.',
         detail: 'Quitting stops them. Claude panes reopen with their conversation next time.',
       });
@@ -920,7 +920,7 @@ app.whenReady().then(async () => {
   try {
     ensureHost();
   } catch (e) {
-    dialog.showErrorBox('Claude Terminal', 'Could not build the console host (bin\\ctermhost.exe):\n\n' + (e.stderr ? e.stderr.toString() : e.message));
+    dialog.showErrorBox('Klådan', 'Could not build the console host (bin\\ctermhost.exe):\n\n' + (e.stderr ? e.stderr.toString() : e.message));
     app.quit();
     return;
   }

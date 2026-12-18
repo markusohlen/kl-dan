@@ -1,8 +1,8 @@
-// Claude Terminal installer, launcher, updater and uninstaller in one exe.
+// Klådan installer, launcher, updater and uninstaller in one exe.
 //
-//   ClaudeTerminalSetup.exe [--yes]     run from anywhere else: installs for the current user, then starts the app
-//   Claude Terminal.exe [folder]        the installed copy: applies updates from the repo, then starts the app
-//   Claude Terminal.exe --uninstall [--yes]
+//   KladanSetup.exe [--yes]     run from anywhere else: installs for the current user, then starts the app
+//   Klådan.exe [folder]        the installed copy: applies updates from the repo, then starts the app
+//   Klådan.exe --uninstall [--yes]
 //
 // For testing, CLAUDE_TERM_INSTALL_DIR and CLAUDE_TERM_REPO override the install folder and the repository;
 // with an install folder override nothing is registered in Windows.
@@ -22,19 +22,19 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Claude Terminal")]
-[assembly: AssemblyProduct("Claude Terminal")]
+[assembly: AssemblyTitle("Kl\u00e5dan")]
+[assembly: AssemblyProduct("Kl\u00e5dan")]
 [assembly: AssemblyCompany("Tenstar Simulation")]
-[assembly: AssemblyDescription("Claude Terminal")]
+[assembly: AssemblyDescription("Kl\u00e5dan")]
 [assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyFileVersion("1.0.0.0")]
 
 static class Launcher
 {
-    const string DefaultRepo = "https://dev.azure.com/TenstarAB/Platform%20Tools/_git/ClaudeTerminal";
+    const string DefaultRepo = "https://github.com/markusohlen/kl-dan.git";
     const string Branch = "main";
-    const string Title = "Claude Terminal";
-    const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ClaudeTerminal";
+    const string Title = "Kl\u00e5dan";
+    const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Kladan";
 
     static string installDir, appDir, runtimeDir, exePath, logPath, repoUrl;
     static bool testMode, unattended;
@@ -81,24 +81,24 @@ static class Launcher
         if (!repaired && !unattended)
         {
             var answer = MessageBox.Show(
-                "Install Claude Terminal for " + Environment.UserName + "?\n\n" +
+                "Install Kl\u00e5dan for " + Environment.UserName + "?\n\n" +
                 "It is installed in " + installDir + " (no admin rights needed) and keeps itself up to date " +
-                "from the ClaudeTerminal repository in Azure DevOps.\n\n" +
+                "from the kl-dan repository on GitHub.\n\n" +
                 "Requires Git for Windows, access to the repository, and Claude Code.",
                 Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
             if (answer != DialogResult.OK) return false;
         }
         string git = FindGit();
         if (git == null) { Error("Git for Windows is required. Install it from https://git-scm.com and run the setup again."); return false; }
-        if (repaired && AppRunning()) { Error("Claude Terminal is running. Close it and run the setup again."); return false; }
+        if (repaired && AppRunning()) { Error("Kl\u00e5dan is running. Close it and run the setup again."); return false; }
 
         Directory.CreateDirectory(installDir);
         string failure = null;
-        RunWithProgress("Installing Claude Terminal…", 0, ui =>
+        RunWithProgress("Installing Kl\u00e5dan…", 0, ui =>
         {
             if (!Directory.Exists(Path.Combine(appDir, ".git")))
             {
-                ui.Status("Downloading Claude Terminal from Azure DevOps…");
+                ui.Status("Downloading Kl\u00e5dan from GitHub…");
                 if (Directory.Exists(appDir)) Directory.Delete(appDir, true);
                 var clone = Git(git, null, 0, true, "clone", "--quiet", "--branch", Branch, "--single-branch", repoUrl, appDir);
                 if (clone.Code != 0) { failure = "Could not download the repository " + repoUrl + ":\n\n" + clone.Output.Trim(); return; }
@@ -166,11 +166,11 @@ static class Launcher
         if (!unattended)
         {
             var answer = MessageBox.Show(
-                "Uninstall Claude Terminal?\n\nYour settings and tabs in %APPDATA%\\Claude Terminal are kept.",
+                "Uninstall Kl\u00e5dan?\n\nYour settings and tabs in %APPDATA%\\Kl\u00e5dan are kept.",
                 Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Question);
             if (answer != DialogResult.OK) return 1;
         }
-        if (AppRunning()) { Error("Close Claude Terminal first, then uninstall again."); return 1; }
+        if (AppRunning()) { Error("Close Kl\u00e5dan first, then uninstall again."); return 1; }
         if (!testMode)
         {
             string lnk = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), Title + ".lnk");
@@ -200,7 +200,7 @@ static class Launcher
         if (!running)
         {
             string failure = null;
-            RunWithProgress("Updating Claude Terminal…", 800, ui => { failure = EnsureRuntime(ui); });
+            RunWithProgress("Updating Kl\u00e5dan…", 800, ui => { failure = EnsureRuntime(ui); });
             if (failure != null)
             {
                 Log(failure);
@@ -228,7 +228,7 @@ static class Launcher
         string remote = Git(git, appDir, 15000, false, "rev-parse", "refs/remotes/origin/" + Branch).Output.Trim();
         if (remote.Length == 40 && head != remote)
         {
-            ui.Status("Updating Claude Terminal…");
+            ui.Status("Updating Kl\u00e5dan…");
             var reset = Git(git, appDir, 60000, false, "reset", "--hard", "--quiet", "refs/remotes/origin/" + Branch);
             Log(reset.Code == 0 ? "updated " + head + " -> " + remote : "reset failed: " + reset.Output.Trim());
         }
@@ -321,7 +321,7 @@ static class Launcher
     {
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
         var request = (HttpWebRequest)WebRequest.Create(url);
-        request.UserAgent = "ClaudeTerminal-Launcher";
+        request.UserAgent = "Kladan-Launcher";
         request.Timeout = 30000;
         request.ReadWriteTimeout = 60000;
         using (var response = (HttpWebResponse)request.GetResponse())

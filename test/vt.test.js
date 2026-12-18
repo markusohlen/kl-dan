@@ -167,7 +167,7 @@ test('modes: bracketed paste, mouse, focus, sync, app cursor', () => {
 test('device queries are answered', () => {
   const t = term();
   t.write('ab\x1b[6n\x1b[c\x1b[>0q\x1b]11;?\x07\x1b[?2026$p\x1b[18t');
-  assert.deepStrictEqual(t.responses, ['\x1b[1;3R', '\x1b[?62;22c', '\x1bP>|ClaudeTerminal(1.0)\x1b\\', '\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\', '\x1b[?2026;2$y', '\x1b[8;5;20t']);
+  assert.deepStrictEqual(t.responses, ['\x1b[1;3R', '\x1b[?62;22c', '\x1bP>|Kladan(1.0)\x1b\\', '\x1b]11;rgb:1e1e/1e1e/1e1e\x1b\\', '\x1b[?2026;2$y', '\x1b[8;5;20t']);
 });
 
 test('kitty keyboard query gets no answer (stay on legacy keys)', () => {

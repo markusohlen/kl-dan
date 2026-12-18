@@ -5,7 +5,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { listTools, toolCommand, createTool } = require('../src/tools');
 
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-terminal-tools-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kladan-tools-'));
 const list = () => listTools([{ source: 'mine', dir: root }]);
 const write = (folder, manifest) => {
   fs.mkdirSync(path.join(root, folder), { recursive: true });

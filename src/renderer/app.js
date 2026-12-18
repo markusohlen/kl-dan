@@ -390,7 +390,7 @@
 
   function updateWindowTitle() {
     const waiting = tabs.reduce((n, t) => n + t.panes.filter(p => p.status === 'waiting').length, 0);
-    const name = activeTab ? paneName(activeTab.activePane || activeTab.panes[0]) + ' — Claude Terminal' : 'Claude Terminal';
+    const name = activeTab ? paneName(activeTab.activePane || activeTab.panes[0]) + ' — Klådan' : 'Klådan';
     api.setTitle((waiting ? '(' + waiting + ' waiting) ' : '') + name);
   }
 

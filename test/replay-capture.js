@@ -1,4 +1,4 @@
-// Replays a pane capture (saved by Ctrl+Shift+L into %TEMP%\claude-terminal\captures) through the emulator
+// Replays a pane capture (saved by Ctrl+Shift+L into %TEMP%\kladan\captures) through the emulator
 // and prints the resulting screen next to the screen the app showed when the capture was taken.
 //
 //   node test/replay-capture.js <capture.jsonl>

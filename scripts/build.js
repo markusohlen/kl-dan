@@ -1,4 +1,4 @@
-// Writes runtime.json from the installed Electron package and builds dist/ClaudeTerminalSetup.exe.
+// Writes runtime.json from the installed Electron package and builds dist/KladanSetup.exe.
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
@@ -22,7 +22,7 @@ fs.mkdirSync(path.join(ROOT, 'assets'), { recursive: true });
 fs.writeFileSync(path.join(ROOT, 'assets', 'icon.png'), png);
 fs.writeFileSync(path.join(ROOT, 'assets', 'icon.ico'), ico);
 
-const out = path.join(ROOT, 'dist', 'ClaudeTerminalSetup.exe');
+const out = path.join(ROOT, 'dist', 'KladanSetup.exe');
 fs.mkdirSync(path.dirname(out), { recursive: true });
 execFileSync(cscPath(), launcherCscArgs(out, path.join(ROOT, 'assets', 'icon.ico')), { stdio: 'inherit', windowsHide: true });
 console.log('Built ' + out);

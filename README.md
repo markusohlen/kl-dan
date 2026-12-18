@@ -1,12 +1,12 @@
-# Claude Terminal
+# Klådan
 
 A Windows terminal built for Claude Code. It uses only Electron plus a small C# console host that is compiled with the C# compiler built into Windows; there are no other packages.
 
 ## Install
 
-Run `ClaudeTerminalSetup.exe` (build it with `npm run build`; it lands in `dist\`). It installs for the current user, with no admin rights, into `%LOCALAPPDATA%\Programs\Claude Terminal`, and adds **Claude Terminal** to the Start Menu and to Windows' installed apps (uninstall from there).
+Run `KladanSetup.exe` (build it with `npm run build`; it lands in `dist\`). It installs for the current user, with no admin rights, into `%LOCALAPPDATA%\Programs\Klådan`, and adds **Klådan** to the Start Menu and to Windows' installed apps (uninstall from there).
 
-It needs Git for Windows, read access to this repository in Azure DevOps (your normal git login is used), and Claude Code.
+It needs Git for Windows, access to this repository on GitHub (https://github.com/markusohlen/kl-dan), and Claude Code.
 
 ## Updates
 
@@ -21,11 +21,11 @@ To ship a change: push to `main`. After upgrading Electron (`npm install electro
 
 ## Development
 
-Run `npm start` in this folder. `npm run shortcut` makes a **Claude Terminal (dev)** Start Menu entry. The development copy uses its own app ID, so it never takes over the installed app's Start Menu entry or notifications.
+Run `npm start` in this folder. `npm run shortcut` makes a **Klådan (dev)** Start Menu entry. The development copy uses its own app ID, so it never takes over the installed app's Start Menu entry or notifications.
 
 ## What it does differently
 
-- **Rendering that holds up.** Claude runs in its flicker-free full-screen renderer (`CLAUDE_CODE_NO_FLICKER=1`), and the terminal implements everything that renderer uses: alternate screen, SGR mouse, synchronized output, bracketed paste, truecolor. Box-drawing and block characters are drawn as shapes, so borders and the logo line up at any font size. If a screen ever looks wrong, **Ctrl+Shift+L** repaints it, which replaces "resize the window to fix it". It also saves the pane's recent output and screen to `%TEMP%\claude-terminal\captures` (the last five are kept), so the garbling can be replayed and fixed: `node test/replay-capture.js <file>`.
+- **Rendering that holds up.** Claude runs in its flicker-free full-screen renderer (`CLAUDE_CODE_NO_FLICKER=1`), and the terminal implements everything that renderer uses: alternate screen, SGR mouse, synchronized output, bracketed paste, truecolor. Box-drawing and block characters are drawn as shapes, so borders and the logo line up at any font size. If a screen ever looks wrong, **Ctrl+Shift+L** repaints it, which replaces "resize the window to fix it". It also saves the pane's recent output and screen to `%TEMP%\kladan\captures` (the last five are kept), so the garbling can be replayed and fixed: `node test/replay-capture.js <file>`.
 - **Knows what Claude is doing.** Claude panes start with hooks that report back to the terminal. The tab dot turns blue while Claude works, amber when it needs you (permission prompt), and green when it has finished. When the window or tab isn't in view you get a Windows notification; clicking it takes you to that pane.
 - **Shows your plan usage.** The bar in the top right corner shows how much of Claude's 5-hour session limit is used and how long until it resets. A weekly limit joins it from 80%. Hover for every limit, its reset time, how much of its period has passed (the white line) and what used the most in the last 24 hours; click to check again. It comes from Claude Code's own `/usage`, which costs no tokens, and stays hidden when you don't use a Claude subscription.
 - **Tabs survive restarts.** Tabs, splits and folders are restored, and each Claude pane resumes its conversation.
@@ -87,12 +87,12 @@ To make one, press **Ctrl+Shift+P**, type a name and choose **Create**. That add
 
 | Folder | Who gets it |
 | --- | --- |
-| `%APPDATA%\Claude Terminal\tools` | Only you. Updates never touch it. |
+| `%APPDATA%\Klådan\tools` | Only you. Updates never touch it. |
 | `tools\` in this repository | Everyone, with the next update. To share a tool, move its folder here and push to `main`. |
 
 ## Settings
 
-Your personal configuration lives in `%APPDATA%\Claude Terminal\settings.json`; Ctrl+, opens it.
+Your personal configuration lives in `%APPDATA%\Klådan\settings.json`; Ctrl+, opens it.
 
 - **Only you change it.** Updates from this repository never overwrite it. The one exception is `projectRoots`, which the project picker's **Add parent folder…** and ✕ buttons edit.
 - **Restart to apply.** Edits made in the file take effect after a restart; picker changes apply right away.

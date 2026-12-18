@@ -8,7 +8,7 @@ const path = require('path');
 const http = require('http');
 
 const profile = process.env.CLAUDE_TERM_PROFILE ? ' ' + process.env.CLAUDE_TERM_PROFILE : '';
-const cfg = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, 'Claude Terminal' + profile, 'debug.json'), 'utf8'));
+const cfg = JSON.parse(fs.readFileSync(path.join(process.env.APPDATA, 'Klådan' + profile, 'debug.json'), 'utf8'));
 
 function request(method, url, body) {
   return new Promise((resolve, reject) => {

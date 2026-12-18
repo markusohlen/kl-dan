@@ -1,6 +1,6 @@
 {
-  "name": "claude-terminal",
-  "productName": "Claude Terminal",
+  "name": "kladan",
+  "productName": "Klådan",
   "version": "1.0.0",
   "description": "A Windows terminal built for Claude Code",
   "main": "src/main.js",

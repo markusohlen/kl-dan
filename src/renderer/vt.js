@@ -353,7 +353,7 @@
       }
       if (pre === '>') {
         if (f === 'c') this.out('\x1b[>0;10;1c');
-        else if (f === 'q') this.out('\x1bP>|ClaudeTerminal(1.0)\x1b\\');
+        else if (f === 'q') this.out('\x1bP>|Kladan(1.0)\x1b\\');
         return;
       }
       if (pre !== '') return;
