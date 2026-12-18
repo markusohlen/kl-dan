@@ -4,9 +4,21 @@ A Windows terminal built for Claude Code. It uses only Electron plus a small C# 
 
 ## Install
 
-Run `KladanSetup.exe` (build it with `npm run build`; it lands in `dist\`). It installs for the current user, with no admin rights, into `%LOCALAPPDATA%\Programs\Klådan`, and adds **Klådan** to the Start Menu and to Windows' installed apps (uninstall from there).
+1. Install [Git for Windows](https://git-scm.com) and [Claude Code](https://claude.com/claude-code) if you don't have them.
+2. Download `KladanSetup.exe` from the [latest release](https://github.com/markusohlen/kl-dan/releases/latest) and run it. Windows SmartScreen may warn because the exe isn't signed: choose **More info → Run anyway**.
 
-It needs Git for Windows, access to this repository on GitHub (https://github.com/markusohlen/kl-dan), and Claude Code.
+It installs for the current user, with no admin rights, into `%LOCALAPPDATA%\Programs\Klådan`, and adds **Klådan** to the Start Menu and to Windows' installed apps (uninstall from there).
+
+To build the setup yourself, run `npm run build`; it lands in `dist\`.
+
+## Releases
+
+The setup only downloads the app; the app itself always comes from `main`. A new release is needed only when `launcher/Launcher.cs` changes, so new installs get the new setup. Existing installs rebuild their launcher on their own.
+
+```powershell
+npm run build
+gh release create vX.Y.Z dist/KladanSetup.exe --title "Klådan X.Y.Z" --generate-notes
+```
 
 ## Updates
 
