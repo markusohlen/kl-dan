@@ -9,7 +9,7 @@ function cscPath() {
 function launcherCscArgs(out, icon) {
   return [
     '/nologo', '/target:winexe', '/optimize+', '/platform:anycpu', '/win32icon:' + icon,
-    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll',
+    '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.Web.Extensions.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll',
     '/out:' + out, LAUNCHER_SRC,
   ];
 }

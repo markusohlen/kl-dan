@@ -4,10 +4,13 @@
 //   Klådan.exe [folder]        the installed copy: moves to the latest GitHub release, then starts the app
 //   Klådan.exe --uninstall [--yes]
 //
+// The setup also installs Git for Windows and Claude Code, for the current user, when they are missing.
+//
 // For testing, CLAUDE_TERM_INSTALL_DIR and CLAUDE_TERM_REPO override the install folder and the repository;
 // with an install folder override nothing is registered in Windows.
 
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -19,6 +22,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -34,6 +38,7 @@ static class Launcher
     const string DefaultRepo = "https://github.com/markusohlen/kl-dan.git";
     const string UserAgent = "Kladan-Launcher";
     const int ReleaseLookupTimeoutMs = 30000;
+    const int DependencyInstallTimeoutMs = 10 * 60 * 1000;
     const string Title = "Kl\u00e5dan";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Kladan";
 
@@ -79,24 +84,36 @@ static class Launcher
     static bool Install()
     {
         bool repaired = File.Exists(exePath) && Directory.Exists(Path.Combine(appDir, ".git"));
+        bool needsGit = FindGit() == null, needsClaude = FindClaude() == null;
+        if (needsGit && GitForWindowsRegistered())
+        {
+            Error("Git for Windows is registered as installed, but git.exe is missing. Repair or reinstall Git for Windows, then run the setup again.");
+            return false;
+        }
         if (!repaired && !unattended)
         {
             var answer = MessageBox.Show(
                 "Install Kl\u00e5dan for " + Environment.UserName + "?\n\n" +
                 "It will be installed in " + installDir + " (no admin rights needed) and will keep itself up to date " +
-                "with the releases of kl-dan on GitHub.\n\n" +
-                "Requires Git for Windows and Claude Code.",
+                "with the releases of kl-dan on GitHub." + DependencyNotice(needsGit, needsClaude),
                 Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
             if (answer != DialogResult.OK) return false;
         }
-        string git = FindGit();
-        if (git == null) { Error("Git for Windows is required. Install it from https://git-scm.com and run the setup again."); return false; }
         if (repaired && AppRunning()) { Error("Kl\u00e5dan is running. Close it and run the setup again."); return false; }
 
         Directory.CreateDirectory(installDir);
-        string failure = null;
+        string failure = null, claudeFailure = null;
         RunWithProgress("Installing Kl\u00e5dan…", 0, ui =>
         {
+            if (needsGit)
+            {
+                failure = InstallGit(ui);
+                if (failure != null) { failure = "Could not install Git for Windows, which Kl\u00e5dan needs:\n\n" + failure; return; }
+            }
+            string git = FindGit();
+            if (git == null) { failure = "Git for Windows was installed, but git.exe could not be found."; return; }
+            if (needsClaude) claudeFailure = InstallClaude(ui);
+
             if (!Directory.Exists(Path.Combine(appDir, ".git")))
             {
                 ui.Status("Finding the latest release…");
@@ -117,6 +134,11 @@ static class Launcher
             failure = EnsureRuntime(ui);
         });
         if (failure != null) { Error(failure); return false; }
+        if (claudeFailure != null)
+        {
+            Error("Kl\u00e5dan is installed, but Claude Code could not be installed:\n\n" + claudeFailure +
+                "\n\nInstall it from https://claude.com/claude-code, then restart Kl\u00e5dan.");
+        }
         if (!testMode)
         {
             Register();
@@ -250,9 +272,15 @@ static class Launcher
     {
         var repo = Regex.Match(repoUrl.Trim(), @"github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?/?$", RegexOptions.IgnoreCase);
         if (!repo.Success) throw new InvalidOperationException(repoUrl + " is not a GitHub repository, so it has no releases.");
-        string url = "https://api.github.com/repos/" + repo.Groups[1].Value + "/" + repo.Groups[2].Value + "/releases/latest";
+        string tag = JsonText(LatestRelease(repo.Groups[1].Value, repo.Groups[2].Value, timeoutMs), "tag_name");
+        if (tag.Length == 0) throw new InvalidDataException("GitHub's latest release names no tag.");
+        return tag;
+    }
+
+    static Dictionary<string, object> LatestRelease(string owner, string repo, int timeoutMs)
+    {
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
-        var request = (HttpWebRequest)WebRequest.Create(url);
+        var request = (HttpWebRequest)WebRequest.Create("https://api.github.com/repos/" + owner + "/" + repo + "/releases/latest");
         request.UserAgent = UserAgent;
         request.Accept = "application/vnd.github+json";
         request.Timeout = timeoutMs;
@@ -262,17 +290,131 @@ static class Launcher
             using (var response = request.GetResponse())
             using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
             {
-                var tag = Regex.Match(reader.ReadToEnd(), "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
-                if (!tag.Success) throw new InvalidDataException("GitHub's latest release names no tag.");
-                return tag.Groups[1].Value;
+                var release = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 }.DeserializeObject(reader.ReadToEnd()) as Dictionary<string, object>;
+                if (release == null) throw new InvalidDataException("GitHub's answer about the latest release of " + owner + "/" + repo + " was not understood.");
+                return release;
             }
         }
         catch (WebException e)
         {
             var response = e.Response as HttpWebResponse;
-            if (response != null && response.StatusCode == HttpStatusCode.NotFound) throw new InvalidOperationException("The repository has no published release yet.");
+            if (response != null && response.StatusCode == HttpStatusCode.NotFound) throw new InvalidOperationException(owner + "/" + repo + " has no published release yet.");
             throw;
         }
+    }
+
+    static string JsonText(Dictionary<string, object> json, string key)
+    {
+        object value;
+        return json.TryGetValue(key, out value) && value is string ? (string)value : "";
+    }
+
+    // ------------------------------------------------------------------ dependencies
+
+    static string DependencyNotice(bool needsGit, bool needsClaude)
+    {
+        if (!needsGit && !needsClaude) return "";
+        var missing = new List<string>();
+        if (needsGit) missing.Add("\u2022  Git for Windows, from github.com/git-for-windows");
+        if (needsClaude) missing.Add("\u2022  Claude Code, from claude.ai");
+        return "\n\nIt needs these too. They are not installed yet, so they will be installed first, for you only:\n\n" + string.Join("\n", missing);
+    }
+
+    static string FindClaude()
+    {
+        string onPath = FindOnPath("claude.exe") ?? FindOnPath("claude.cmd");
+        if (onPath != null) return onPath;
+        string nativeInstall = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "claude.exe");
+        return File.Exists(nativeInstall) ? nativeInstall : null;
+    }
+
+    static string UserGitDir()
+    {
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "Git");
+    }
+
+    // Git for Windows' installer replaces any registered install, removing it from where it was, even when it is told to
+    // install elsewhere. It must never run while one is registered, also when that one's git.exe is missing.
+    static bool GitForWindowsRegistered()
+    {
+        foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+        {
+            using (var key = hive.OpenSubKey(@"Software\GitForWindows"))
+            {
+                if (key != null && key.GetValue("InstallPath") != null) return true;
+            }
+        }
+        return false;
+    }
+
+    // Returns an error message, or null when Git for Windows is installed. Without admin rights its installer still
+    // defaults to Program Files, and falls back to the user's own folder only on its wizard page, which a silent install
+    // skips; so the folder is given. RunAsInvoker refuses elevation, so it never shows an admin prompt: it installs for
+    // this user, or fails.
+    static string InstallGit(Ui ui)
+    {
+        string setup = Path.Combine(Path.GetTempPath(), "Kladan-GitSetup.exe");
+        try
+        {
+            ui.Status("Finding the latest Git for Windows…");
+            string url, sha256;
+            GitSetupAsset(LatestRelease("git-for-windows", "git", ReleaseLookupTimeoutMs), out url, out sha256);
+            ui.Status("Downloading Git for Windows…");
+            Download(url, setup, ui);
+            ui.Status("Verifying the download…");
+            if (Sha256(setup) != sha256) return "The download did not match its published checksum.";
+            ui.Status("Installing Git for Windows…");
+            string arguments = string.Join(" ", new[] { "/VERYSILENT", "/NORESTART", "/NOCANCEL", "/SP-", "/SUPPRESSMSGBOXES", "/DIR=" + UserGitDir() }.Select(Quote));
+            var install = RunProcess(setup, arguments, DependencyInstallTimeoutMs, psi => { psi.EnvironmentVariables["__COMPAT_LAYER"] = "RunAsInvoker"; });
+            if (install.Code != 0) return "Its installer stopped with exit code " + install.Code + ". " + install.Output.Trim();
+            RefreshPathFromRegistry();
+            Log("installed Git for Windows from " + url);
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e.Message;
+        }
+        finally
+        {
+            try { if (File.Exists(setup)) File.Delete(setup); } catch { }
+        }
+    }
+
+    // The 64-bit installer of a Git for Windows release, with the SHA-256 GitHub publishes for it.
+    static void GitSetupAsset(Dictionary<string, object> release, out string url, out string sha256)
+    {
+        object assets;
+        var setup = ((release.TryGetValue("assets", out assets) ? assets as object[] : null) ?? new object[0])
+            .OfType<Dictionary<string, object>>()
+            .FirstOrDefault(a => Regex.IsMatch(JsonText(a, "name"), @"^Git-[0-9.]+-64-bit\.exe$"));
+        if (setup == null) throw new InvalidDataException("The latest Git for Windows release has no 64-bit installer.");
+        var digest = Regex.Match(JsonText(setup, "digest"), "^sha256:([0-9a-f]{64})$");
+        if (!digest.Success) throw new InvalidDataException("GitHub publishes no checksum for the Git for Windows installer, so it cannot be verified.");
+        url = JsonText(setup, "browser_download_url");
+        sha256 = digest.Groups[1].Value;
+    }
+
+    // Returns an error message, or null when Claude Code is installed. Runs Anthropic's official installer, which
+    // downloads claude.exe, checks its checksum and sets it up for this user; it needs Git for Windows to be there first.
+    static string InstallClaude(Ui ui)
+    {
+        ui.Status("Installing Claude Code…");
+        string powershell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var install = RunProcess(powershell, "-NoProfile -NonInteractive -Command \"irm https://claude.ai/install.ps1 | iex\"", DependencyInstallTimeoutMs, null);
+        if (install.Code != 0) return install.Output.Trim();
+        RefreshPathFromRegistry();
+        if (FindClaude() == null) return "Its installer finished, but claude.exe could not be found.";
+        Log("installed Claude Code");
+        return null;
+    }
+
+    // Installers add themselves to PATH in the registry; this process, and the app it starts, see that only after a re-read.
+    static void RefreshPathFromRegistry()
+    {
+        string machine = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.Machine) ?? "";
+        string user = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "";
+        Environment.SetEnvironmentVariable("PATH", Environment.ExpandEnvironmentVariables(machine + ";" + user));
     }
 
     static bool ReadRuntimeSpec(out string version, out string sha256)
@@ -399,40 +541,57 @@ static class Launcher
         return false;
     }
 
-    // ------------------------------------------------------------------ git
+    // ------------------------------------------------------------------ processes
 
     class Result { public int Code; public string Output; }
 
     static string FindGit()
     {
+        string onPath = FindOnPath("git.exe");
+        if (onPath != null) return onPath;
+        foreach (var dir in new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Git"), UserGitDir() })
+        {
+            string p = Path.Combine(dir, "cmd", "git.exe");
+            if (File.Exists(p)) return p;
+        }
+        return null;
+    }
+
+    static string FindOnPath(string fileName)
+    {
         foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
         {
             try
             {
-                string p = Path.Combine(dir.Trim().Trim('"'), "git.exe");
+                string p = Path.Combine(dir.Trim().Trim('"'), fileName);
                 if (dir.Trim().Length > 0 && File.Exists(p)) return p;
             }
             catch { }
-        }
-        foreach (var root in new[] { Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) + "\\Programs" })
-        {
-            string p = Path.Combine(root, "Git", "cmd", "git.exe");
-            if (File.Exists(p)) return p;
         }
         return null;
     }
 
     static Result Git(string git, string cwd, int timeoutMs, bool interactive, params string[] args)
     {
-        var psi = new ProcessStartInfo(git, string.Join(" ", (cwd != null ? new[] { "-C", cwd } : new string[0]).Concat(args).Select(Quote)));
+        string arguments = string.Join(" ", (cwd != null ? new[] { "-C", cwd } : new string[0]).Concat(args).Select(Quote));
+        return RunProcess(git, arguments, timeoutMs, psi =>
+        {
+            psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
+            if (!interactive) psi.EnvironmentVariables["GCM_INTERACTIVE"] = "Never";
+        });
+    }
+
+    // Runs a program without a window and collects what it writes. A timeout of 0 waits as long as it takes.
+    static Result RunProcess(string exe, string arguments, int timeoutMs, Action<ProcessStartInfo> configure)
+    {
+        var psi = new ProcessStartInfo(exe, arguments);
         psi.UseShellExecute = false;
         psi.CreateNoWindow = true;
         psi.RedirectStandardOutput = true;
         psi.RedirectStandardError = true;
         psi.StandardOutputEncoding = Encoding.UTF8;
         psi.StandardErrorEncoding = Encoding.UTF8;
-        psi.EnvironmentVariables["GIT_TERMINAL_PROMPT"] = "0";
-        if (!interactive) psi.EnvironmentVariables["GCM_INTERACTIVE"] = "Never";
+        if (configure != null) configure(psi);
         var output = new StringBuilder();
         using (var p = new Process())
         {

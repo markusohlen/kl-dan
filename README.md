@@ -4,10 +4,14 @@ A Windows terminal built for Claude Code. It uses only Electron plus a small C# 
 
 ## Install
 
-1. Install [Git for Windows](https://git-scm.com) and [Claude Code](https://claude.com/claude-code) if you don't have them.
-2. Download `KladanSetup.exe` from the [latest release](https://github.com/markusohlen/kl-dan/releases/latest) and run it. Windows SmartScreen may warn because the exe isn't signed: choose **More info → Run anyway**.
+Download `KladanSetup.exe` from the [latest release](https://github.com/markusohlen/kl-dan/releases/latest) and run it. Windows SmartScreen may warn because the exe isn't signed: choose **More info → Run anyway**.
 
 It installs for the current user, with no admin rights, into `%LOCALAPPDATA%\Programs\Klådan`, and adds **Klådan** to the Start Menu and to Windows' installed apps (uninstall from there).
+
+Klådan needs [Git for Windows](https://git-scm.com) and [Claude Code](https://claude.com/claude-code). The setup's first question lists whichever of them are missing, and installs them too, for the current user only and without an admin prompt:
+
+- **Git for Windows**: the latest release's own installer, run silently into `%LOCALAPPDATA%\Programs\Git` after checking it against the SHA-256 GitHub publishes. It is never run when a Git for Windows install is already registered, because its installer would move that install.
+- **Claude Code**: Anthropic's official installer (`irm https://claude.ai/install.ps1 | iex`), which checks its own download. Sign in the first time you open a Claude tab.
 
 To build the setup yourself, run `npm run build`; it lands in `dist\`.
 
