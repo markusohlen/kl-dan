@@ -1,7 +1,7 @@
 {
   "name": "kladan",
   "productName": "Klådan",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "A Windows terminal built for Claude Code",
   "main": "src/main.js",
   "private": true,

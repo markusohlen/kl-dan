@@ -30,8 +30,8 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Kl\u00e5dan")]
 [assembly: AssemblyCompany("Tenstar Simulation")]
 [assembly: AssemblyDescription("Kl\u00e5dan")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
+[assembly: AssemblyFileVersion("1.1.1.0")]
 
 static class Launcher
 {
