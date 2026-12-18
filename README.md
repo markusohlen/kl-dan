@@ -49,7 +49,7 @@ Run `npm start` in this folder. `npm run shortcut` makes a **Klådan (dev)** Sta
 - **Shows your plan usage.** The bar in the top right corner shows how much of Claude's 5-hour session limit is used and how long until it resets. A weekly limit joins it from 80%. Hover for every limit, its reset time, how much of its period has passed (the white line) and what used the most in the last 24 hours; click to check again. It comes from Claude Code's own `/usage`, which costs no tokens, and stays hidden when you don't use a Claude subscription.
 - **Tabs survive restarts.** Tabs, splits and folders are restored, and each Claude pane resumes its conversation.
 - **Projects first.** **Ctrl+Shift+T** opens a picker listing your parent folders (such as `C:\Dev`) and the projects inside them: Enter starts Claude, Shift+Enter continues the last conversation, Ctrl+Enter opens a shell.
-- **Tools.** **Ctrl+Shift+P** runs scripts for jobs that don't need Claude, such as resetting the Tenstar demo data, restarting Tenstar services or switching TUX between API ports. See [Tools](#tools).
+- **Tools.** **Ctrl+Shift+P** runs your own scripts for jobs that don't need Claude. See [Tools](#tools).
 - **Links.** Ctrl+click a file path (`src/app.ts:42`, `C:\x\File.cs(12,5)`) to open it in VS Code at that line, or a URL to open it in the browser.
 - **Paste and drop.** Ctrl+V pastes text; an image on the clipboard is saved as a PNG and pasted as a path, which Claude attaches as an image. Dropped files are pasted as paths.
 

@@ -71,7 +71,6 @@ try {
   }
   {
     const shared = listTools([{ source: 'shared', dir: path.join(__dirname, '..', 'tools') }]);
-    assert.ok(shared.length);
     for (const t of shared) assert.strictEqual(t.error, null, t.id + ': ' + t.error);
     console.log('ok   every shared tool has a valid tool.json');
   }
