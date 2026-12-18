@@ -1,0 +1,14 @@
+{
+  "name": "TUX API port",
+  "description": "Switch TUX between the installed API (5008) and a debug API (5036)",
+  "run": "run.ps1",
+  "options": [
+    {
+      "name": "Port",
+      "type": "choice",
+      "label": "TUX talks to",
+      "choices": ["Installed API (5008)", "Debug API (5036)"],
+      "default": "Installed API (5008)"
+    }
+  ]
+}
