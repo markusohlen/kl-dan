@@ -12,6 +12,7 @@ const { buildIcons } = require('./icon');
 const { LAUNCHER_SRC, cscPath, launcherCscArgs } = require('./launcher-build');
 const { listTools, toolCommand, createTool } = require('./tools');
 const { USAGE_ARGS, readUsage } = require('./usage');
+const { latestReleaseTag } = require('./releases');
 
 const ROOT = path.join(__dirname, '..');
 const HOST_SRC = path.join(ROOT, 'host', 'ConptyHost.cs');
@@ -26,7 +27,6 @@ const LAUNCHER = process.env.CLAUDE_TERM_LAUNCHER && fs.existsSync(process.env.C
 // Windows shows one Start entry per app ID, and Electron creates its own "Electron" shortcut for notifications
 // when none carries the ID, so a development copy must not share the installed app's ID.
 const APP_ID = LAUNCHER ? 'Kladan' : 'Kladan.Dev';
-const UPDATE_BRANCH = 'main';
 
 app.setName('Klådan');
 if (PROFILE) app.setPath('userData', path.join(app.getPath('appData'), 'Klådan ' + PROFILE));
@@ -266,18 +266,33 @@ async function checkForUpdate() {
   if (!canUpdate() || updateChecking) return;
   updateChecking = true;
   try {
-    const fetch = await git(['fetch', '--quiet', 'origin', UPDATE_BRANCH], 120000);
-    try { writeJsonAtomic(UPDATE_FILE, { lastCheck: today(), ok: fetch.ok, error: fetch.ok ? undefined : fetch.err }); } catch { }
-    if (!fetch.ok) return;
-    const range = 'HEAD..refs/remotes/origin/' + UPDATE_BRANCH;
-    const count = parseInt((await git(['rev-list', '--count', range], 15000)).out, 10) || 0;
-    if (count <= 0) return;
-    const log = await git(['log', '--format=%s', '-n', '8', range], 15000);
-    updateInfo = { count, subjects: log.out.split('\n').filter(Boolean) };
+    const check = await findReleaseUpdate();
+    try { writeJsonAtomic(UPDATE_FILE, { lastCheck: today(), ok: check.ok, error: check.error }); } catch { }
+    if (!check.update) return;
+    updateInfo = check.update;
     toRenderer('update', updateInfo);
   } finally {
     updateChecking = false;
   }
+}
+
+// Installed copies run the latest GitHub release, so an update is any latest release other than the one checked out,
+// even an older one: whatever is marked Latest is what should run.
+async function findReleaseUpdate() {
+  const remote = await git(['remote', 'get-url', 'origin'], 15000);
+  if (!remote.ok) return { ok: false, error: remote.err };
+  let tag;
+  try { tag = await latestReleaseTag(remote.out); } catch (e) { return { ok: false, error: e.message }; }
+  const tagRef = 'refs/tags/' + tag;
+  const fetch = await git(['fetch', '--quiet', '--no-tags', 'origin', '+' + tagRef + ':' + tagRef], 120000);
+  if (!fetch.ok) return { ok: false, error: fetch.err };
+  const head = (await git(['rev-parse', 'HEAD'], 15000)).out;
+  const release = (await git(['rev-parse', tagRef + '^{commit}'], 15000)).out;
+  if (!release || release === head) return { ok: true };
+  const range = 'HEAD..' + tagRef;
+  const count = parseInt((await git(['rev-list', '--count', range], 15000)).out, 10) || 0;
+  const log = await git(['log', '--format=%s', '-n', '8', range], 15000);
+  return { ok: true, update: { version: tag, count, subjects: log.out.split('\n').filter(Boolean) } };
 }
 
 // The launcher fetches on every start; while running, check once each morning.

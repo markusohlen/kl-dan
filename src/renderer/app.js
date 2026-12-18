@@ -894,9 +894,10 @@
   const $update = document.getElementById('update-btn');
   function showUpdate(info) {
     if (!info) return;
-    const n = info.count === 1 ? '1 new change' : info.count + ' new changes';
-    $update.title = n + ':\n' + info.subjects.map(s => '• ' + s).join('\n') +
-      (info.count > info.subjects.length ? '\n…' : '') + '\n\nRestart to apply. Tabs and Claude conversations come back.';
+    const changes = info.count === 1 ? '1 new change' : info.count + ' new changes';
+    const list = info.count ? ' with ' + changes + ':\n' + info.subjects.map(s => '• ' + s).join('\n') +
+      (info.count > info.subjects.length ? '\n…' : '') : '.';
+    $update.title = 'Klådan ' + info.version + ' is released' + list + '\n\nRestart to apply. Tabs and Claude conversations come back.';
     $update.hidden = false;
   }
   $update.addEventListener('click', () => api.restartForUpdate());

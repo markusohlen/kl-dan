@@ -11,25 +11,28 @@ It installs for the current user, with no admin rights, into `%LOCALAPPDATA%\Pro
 
 To build the setup yourself, run `npm run build`; it lands in `dist\`.
 
-## Releases
-
-The setup only downloads the app; the app itself always comes from `main`. A new release is needed only when `launcher/Launcher.cs` changes, so new installs get the new setup. Existing installs rebuild their launcher on their own.
-
-```powershell
-npm run build
-gh release create vX.Y.Z dist/KladanSetup.exe --title "Klådan X.Y.Z" --generate-notes
-```
-
 ## Updates
 
-The installed copy is a clone of `main` in this repository.
+Installed copies run the release GitHub marks as **Latest**. Pushing to `main` reaches nobody until it is released; drafts and pre-releases are never installed.
 
-- Every start fetches `main` and applies new commits before the window opens.
-- While it runs, it checks once each morning. If something new has landed, an **Update ready · Restart** button appears in the tab bar. Restarting applies the update, and tabs and Claude conversations come back.
+- Every start asks GitHub for the latest release and, if it differs from the installed one, switches to it before the window opens.
+- While it runs, it checks once each morning. If a new release is out, an **Update ready · Restart** button appears in the tab bar. Restarting applies the update, and tabs and Claude conversations come back.
 - When `runtime.json` names a new Electron version, the official build is downloaded and checked against its SHA-256 on the next start.
 - When `launcher/Launcher.cs` changes, the installed launcher rebuilds itself.
 
-To ship a change: push to `main`. After upgrading Electron (`npm install electron@x.y.z`), run `npm run build` to refresh `runtime.json` and commit it.
+Marking an older release as Latest on GitHub moves everyone back to it, which is how to roll back a bad release.
+
+## Releasing
+
+1. Bump `version` in `package.json` and `AssemblyVersion` in `launcher/Launcher.cs`, and commit to `main`.
+2. Build the setup and publish the release with it attached:
+
+```powershell
+npm run build
+gh release create vX.Y.Z dist/KladanSetup.exe --target main --title "Klådan X.Y.Z" --generate-notes
+```
+
+After upgrading Electron (`npm install electron@x.y.z`), `npm run build` also refreshes `runtime.json`; commit it before releasing.
 
 ## Development
 

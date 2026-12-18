@@ -1,7 +1,7 @@
 // Klådan installer, launcher, updater and uninstaller in one exe.
 //
 //   KladanSetup.exe [--yes]     run from anywhere else: installs for the current user, then starts the app
-//   Klådan.exe [folder]        the installed copy: applies updates from the repo, then starts the app
+//   Klådan.exe [folder]        the installed copy: moves to the latest GitHub release, then starts the app
 //   Klådan.exe --uninstall [--yes]
 //
 // For testing, CLAUDE_TERM_INSTALL_DIR and CLAUDE_TERM_REPO override the install folder and the repository;
@@ -26,13 +26,14 @@ using Microsoft.Win32;
 [assembly: AssemblyProduct("Kl\u00e5dan")]
 [assembly: AssemblyCompany("Tenstar Simulation")]
 [assembly: AssemblyDescription("Kl\u00e5dan")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Launcher
 {
     const string DefaultRepo = "https://github.com/markusohlen/kl-dan.git";
-    const string Branch = "main";
+    const string UserAgent = "Kladan-Launcher";
+    const int ReleaseLookupTimeoutMs = 30000;
     const string Title = "Kl\u00e5dan";
     const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\Kladan";
 
@@ -83,7 +84,7 @@ static class Launcher
             var answer = MessageBox.Show(
                 "Install Kl\u00e5dan for " + Environment.UserName + "?\n\n" +
                 "It is installed in " + installDir + " (no admin rights needed) and keeps itself up to date " +
-                "from the kl-dan repository on GitHub.\n\n" +
+                "with the releases of kl-dan on GitHub.\n\n" +
                 "Requires Git for Windows, access to the repository, and Claude Code.",
                 Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
             if (answer != DialogResult.OK) return false;
@@ -98,9 +99,13 @@ static class Launcher
         {
             if (!Directory.Exists(Path.Combine(appDir, ".git")))
             {
-                ui.Status("Downloading Kl\u00e5dan from GitHub…");
+                ui.Status("Finding the latest release…");
+                string tag;
+                try { tag = LatestReleaseTag(ReleaseLookupTimeoutMs); }
+                catch (Exception e) { failure = "Could not find the latest release of " + repoUrl + ":\n\n" + e.Message; return; }
+                ui.Status("Downloading Kl\u00e5dan " + tag + " from GitHub…");
                 if (Directory.Exists(appDir)) Directory.Delete(appDir, true);
-                var clone = Git(git, null, 0, true, "clone", "--quiet", "--branch", Branch, "--single-branch", repoUrl, appDir);
+                var clone = Git(git, null, 0, true, "-c", "advice.detachedHead=false", "clone", "--quiet", "--branch", tag, "--single-branch", repoUrl, appDir);
                 if (clone.Code != 0) { failure = "Could not download the repository " + repoUrl + ":\n\n" + clone.Output.Trim(); return; }
             }
             else
@@ -219,20 +224,55 @@ static class Launcher
         return 0;
     }
 
-    // Returns whether the fetch succeeded. The installed copy never has local work, so it is reset to the remote branch.
-    static bool Update(string git, Ui ui, int fetchTimeoutMs)
+    // Returns whether the check succeeded. The installed copy never has local work, so it is reset to the latest
+    // release, even an older one than it runs: whatever GitHub marks as Latest is what should run.
+    static bool Update(string git, Ui ui, int timeoutMs)
     {
-        var fetch = Git(git, appDir, fetchTimeoutMs, false, "fetch", "--quiet", "origin", Branch);
-        if (fetch.Code != 0) Log("fetch failed (" + fetch.Code + "): " + fetch.Output.Trim());
+        string tag;
+        try { tag = LatestReleaseTag(timeoutMs); }
+        catch (Exception e) { Log("release check failed: " + e.Message); return false; }
+        string tagRef = "refs/tags/" + tag;
+        var fetch = Git(git, appDir, timeoutMs, false, "fetch", "--quiet", "--no-tags", "origin", "+" + tagRef + ":" + tagRef);
+        if (fetch.Code != 0) { Log("fetch of " + tag + " failed (" + fetch.Code + "): " + fetch.Output.Trim()); return false; }
         string head = Git(git, appDir, 15000, false, "rev-parse", "HEAD").Output.Trim();
-        string remote = Git(git, appDir, 15000, false, "rev-parse", "refs/remotes/origin/" + Branch).Output.Trim();
-        if (remote.Length == 40 && head != remote)
+        string release = Git(git, appDir, 15000, false, "rev-parse", tagRef + "^{commit}").Output.Trim();
+        if (release.Length == 40 && head != release)
         {
-            ui.Status("Updating Kl\u00e5dan…");
-            var reset = Git(git, appDir, 60000, false, "reset", "--hard", "--quiet", "refs/remotes/origin/" + Branch);
-            Log(reset.Code == 0 ? "updated " + head + " -> " + remote : "reset failed: " + reset.Output.Trim());
+            ui.Status("Updating Kl\u00e5dan to " + tag + "…");
+            var reset = Git(git, appDir, 60000, false, "reset", "--hard", "--quiet", tagRef);
+            Log(reset.Code == 0 ? "updated " + head + " -> " + tag + " (" + release + ")" : "reset failed: " + reset.Output.Trim());
         }
-        return fetch.Code == 0;
+        return true;
+    }
+
+    // The release GitHub marks as Latest; drafts and pre-releases never are. src/releases.js does the same lookup.
+    static string LatestReleaseTag(int timeoutMs)
+    {
+        var repo = Regex.Match(repoUrl.Trim(), @"github\.com[/:]([^/]+)/([^/]+?)(?:\.git)?/?$", RegexOptions.IgnoreCase);
+        if (!repo.Success) throw new InvalidOperationException(repoUrl + " is not a GitHub repository, so it has no releases.");
+        string url = "https://api.github.com/repos/" + repo.Groups[1].Value + "/" + repo.Groups[2].Value + "/releases/latest";
+        ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
+        var request = (HttpWebRequest)WebRequest.Create(url);
+        request.UserAgent = UserAgent;
+        request.Accept = "application/vnd.github+json";
+        request.Timeout = timeoutMs;
+        request.ReadWriteTimeout = timeoutMs;
+        try
+        {
+            using (var response = request.GetResponse())
+            using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
+            {
+                var tag = Regex.Match(reader.ReadToEnd(), "\"tag_name\"\\s*:\\s*\"([^\"]+)\"");
+                if (!tag.Success) throw new InvalidDataException("GitHub's latest release names no tag.");
+                return tag.Groups[1].Value;
+            }
+        }
+        catch (WebException e)
+        {
+            var response = e.Response as HttpWebResponse;
+            if (response != null && response.StatusCode == HttpStatusCode.NotFound) throw new InvalidOperationException("The repository has no published release yet.");
+            throw;
+        }
     }
 
     static bool ReadRuntimeSpec(out string version, out string sha256)
@@ -321,7 +361,7 @@ static class Launcher
     {
         ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072;
         var request = (HttpWebRequest)WebRequest.Create(url);
-        request.UserAgent = "Kladan-Launcher";
+        request.UserAgent = UserAgent;
         request.Timeout = 30000;
         request.ReadWriteTimeout = 60000;
         using (var response = (HttpWebResponse)request.GetResponse())
