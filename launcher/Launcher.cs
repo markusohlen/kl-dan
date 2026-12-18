@@ -83,9 +83,9 @@ static class Launcher
         {
             var answer = MessageBox.Show(
                 "Install Kl\u00e5dan for " + Environment.UserName + "?\n\n" +
-                "It is installed in " + installDir + " (no admin rights needed) and keeps itself up to date " +
+                "It will be installed in " + installDir + " (no admin rights needed) and will keep itself up to date " +
                 "with the releases of kl-dan on GitHub.\n\n" +
-                "Requires Git for Windows, access to the repository, and Claude Code.",
+                "Requires Git for Windows and Claude Code.",
                 Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
             if (answer != DialogResult.OK) return false;
         }
